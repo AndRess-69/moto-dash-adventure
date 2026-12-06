@@ -60,19 +60,8 @@ class GeolocatorGpsService implements GpsService {
             },
           );
 
-      final lastKnown = !kIsWeb
-          ? await Geolocator.getLastKnownPosition()
-          : null;
-      if (lastKnown != null) {
-        final domain = _toDomain(lastKnown);
-        _controller.add(domain);
-        return ServiceState(
-          status: ServiceStatus.ready,
-          data: domain,
-          message: 'GPS activo',
-        );
-      }
-
+      // No se emite `getLastKnownPosition`: puede ser una lectura antigua y la
+      // seguridad depende de una posición recién recibida por el stream.
       return const ServiceState(
         status: ServiceStatus.ready,
         message: 'GPS activo · buscando señal',

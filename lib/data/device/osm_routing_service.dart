@@ -67,17 +67,27 @@ class OsmRoutingService {
     'Accept-Language': 'es',
   };
 
+  /// Limpia el estado estático compartido entre pruebas de búsqueda.
+  static void resetSearchStateForTest() {
+    _lastNominatimRequest = null;
+    _searchCache.clear();
+  }
+
   Future<List<PlaceSearchResult>> searchDestination(
     String query, {
     LatLng? near,
   }) async {
     final trimmed = query.trim();
     if (trimmed.isEmpty) return const [];
-    final cacheKey = '${trimmed.toLowerCase()}|${near?.latitude.toStringAsFixed(2)}|${near?.longitude.toStringAsFixed(2)}';
+    final cacheKey =
+        '${trimmed.toLowerCase()}|${near?.latitude.toStringAsFixed(2)}|${near?.longitude.toStringAsFixed(2)}';
     final cached = _searchCache[cacheKey];
     if (cached != null) return cached;
     final last = _lastNominatimRequest;
-    if (last != null) { final wait = const Duration(seconds: 1) - DateTime.now().difference(last); if (wait > Duration.zero) await Future<void>.delayed(wait); }
+    if (last != null) {
+      final wait = const Duration(seconds: 1) - DateTime.now().difference(last);
+      if (wait > Duration.zero) await Future<void>.delayed(wait);
+    }
     _lastNominatimRequest = DateTime.now();
 
     final params = <String, String>{
@@ -91,6 +101,7 @@ class OsmRoutingService {
       final dLat = 0.8;
       params['viewbox'] =
           '${near.longitude - dLon},${near.latitude + dLat},${near.longitude + dLon},${near.latitude - dLat}';
+      params['bounded'] = '1';
     }
 
     final uri = Uri.https('nominatim.openstreetmap.org', '/search', params);

@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:math' as math;
 
 import 'package:flutter/material.dart';
@@ -45,13 +46,13 @@ class MultimediaPanel extends ConsumerWidget {
       );
     }
 
-    final title = expanded
-        ? 'MULTIMEDIA'
-        : 'MÚSICA';
+    final title = expanded ? 'MULTIMEDIA' : 'MÚSICA';
 
     return AdventurePanel(
       title: title,
-      trailing: player.isExternalControl ? const SizedBox.shrink() : const SizedBox.shrink(),
+      trailing: player.isExternalControl
+          ? const SizedBox.shrink()
+          : const SizedBox.shrink(),
       padding: EdgeInsets.all(expanded ? 12 : 8),
       child: expanded
           ? _ExpandedLayout(player: player, controller: controller)
@@ -89,7 +90,8 @@ class _DashboardMediaLayout extends StatelessWidget {
         final controlSize = (42 * scale).clamp(28.0, 42.0);
         final playSize = (50 * scale).clamp(32.0, 50.0);
         final controlGap = (10 * scale).clamp(5.0, 10.0);
-        final needsAccessPrompt = player.isExternalControl && !player.hasNotificationAccess;
+        final needsAccessPrompt =
+            player.isExternalControl && !player.hasNotificationAccess;
 
         return Padding(
           padding: EdgeInsets.all(padding),
@@ -122,8 +124,12 @@ class _DashboardMediaLayout extends StatelessWidget {
                         Expanded(
                           child: Text(
                             player.playing
-                                ? (player.sourceApp?.isNotEmpty == true ? player.sourceApp!.toUpperCase() : 'REPRODUCIENDO')
-                                : (player.connected ? 'EN PAUSA' : 'SIN REPRODUCCIÓN'),
+                                ? (player.sourceApp?.isNotEmpty == true
+                                      ? player.sourceApp!.toUpperCase()
+                                      : 'REPRODUCIENDO')
+                                : (player.connected
+                                      ? 'EN PAUSA'
+                                      : 'SIN REPRODUCCIÓN'),
                             maxLines: 1,
                             overflow: TextOverflow.ellipsis,
                             style: TextStyle(
@@ -221,20 +227,26 @@ class _DashboardMediaLayout extends StatelessWidget {
                         children: [
                           _ControlButton(
                             icon: Icons.skip_previous,
-                            onPressed: player.connected ? controller.previous : null,
+                            onPressed: player.connected
+                                ? () => unawaited(controller.previous())
+                                : null,
                             size: controlSize,
                             tooltip: 'Canción anterior',
                           ),
                           SizedBox(width: controlGap),
                           _PlayButton(
                             playing: player.playing,
-                            onPressed: player.connected ? controller.togglePlay : null,
+                            onPressed: player.connected
+                                ? () => unawaited(controller.togglePlay())
+                                : null,
                             size: playSize,
                           ),
                           SizedBox(width: controlGap),
                           _ControlButton(
                             icon: Icons.skip_next,
-                            onPressed: player.connected ? controller.next : null,
+                            onPressed: player.connected
+                                ? () => unawaited(controller.next())
+                                : null,
                             size: controlSize,
                             tooltip: 'Canción siguiente',
                           ),
@@ -388,10 +400,7 @@ class _MiniLayout extends StatelessWidget {
     return Row(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
-        Expanded(
-          flex: 4,
-          child: Center(child: const _AlbumArt()),
-        ),
+        Expanded(flex: 4, child: Center(child: const _AlbumArt())),
         const SizedBox(width: 8),
         Expanded(
           flex: 7,
@@ -608,7 +617,9 @@ class _AlbumArt extends StatelessWidget {
           ],
         ),
         clipBehavior: Clip.antiAlias,
-        child: const Center(child: Icon(Icons.music_note, color: AdventureColors.muted, size: 42)),
+        child: const Center(
+          child: Icon(Icons.music_note, color: AdventureColors.muted, size: 42),
+        ),
       ),
     );
   }
@@ -688,20 +699,26 @@ class _Controls extends StatelessWidget {
       children: [
         _ControlButton(
           icon: Icons.skip_previous,
-          onPressed: player.connected ? controller.previous : null,
+          onPressed: player.connected
+              ? () => unawaited(controller.previous())
+              : null,
           size: size,
           tooltip: 'Canción anterior',
         ),
         SizedBox(width: gap),
         _PlayButton(
           playing: player.playing,
-          onPressed: player.connected ? controller.togglePlay : null,
+          onPressed: player.connected
+              ? () => unawaited(controller.togglePlay())
+              : null,
           size: playSize,
         ),
         SizedBox(width: gap),
         _ControlButton(
           icon: Icons.skip_next,
-          onPressed: player.connected ? controller.next : null,
+          onPressed: player.connected
+              ? () => unawaited(controller.next())
+              : null,
           size: size,
           tooltip: 'Canción siguiente',
         ),
@@ -719,7 +736,7 @@ class _ControlButton extends StatelessWidget {
   });
 
   final IconData icon;
-  final VoidCallback onPressed;
+  final VoidCallback? onPressed;
   final double size;
   final String? tooltip;
 
@@ -753,7 +770,7 @@ class _PlayButton extends StatelessWidget {
   });
 
   final bool playing;
-  final VoidCallback onPressed;
+  final VoidCallback? onPressed;
   final double size;
 
   @override

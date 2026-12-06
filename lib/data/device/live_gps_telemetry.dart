@@ -2,6 +2,7 @@ import 'dart:async';
 
 import 'package:latlong2/latlong.dart';
 
+import '../../core/policies/gps_policies.dart';
 import '../../domain/models/engine_rpm.dart';
 import '../../domain/models/gps_position.dart';
 import '../../domain/models/ride_telemetry.dart';
@@ -19,7 +20,7 @@ class LiveGpsSnapshot {
     this.currentLatLng,
     this.headingDeg,
     this.accuracyMeters,
-    this.lastPositionAt,
+    this.lastPositionAge,
     this.trail = const [],
   });
 
@@ -29,23 +30,31 @@ class LiveGpsSnapshot {
   final LatLng? currentLatLng;
   final double? headingDeg;
   final double? accuracyMeters;
-  final DateTime? lastPositionAt;
+
+  /// Antigüedad monotónica de la última posición recibida.
+  final Duration? lastPositionAge;
   final List<LatLng> trail;
 }
 
 /// Convierte un stream real de [GpsService] en telemetría de viaje y rastro
 /// para el mapa, filtrando ruido estacionario del GPS.
 class LiveGpsTelemetryTracker {
-  LiveGpsTelemetryTracker(this._gpsService);
+  LiveGpsTelemetryTracker(this._gpsService, {Duration Function()? monotonicNow})
+    : _monotonicNow = monotonicNow ?? _defaultMonotonicNow;
+
+  static final Stopwatch _processClock = Stopwatch()..start();
+
+  static Duration _defaultMonotonicNow() => _processClock.elapsed;
 
   final GpsService _gpsService;
+  final Duration Function() _monotonicNow;
   static const _distanceCalc = Distance();
 
   StreamSubscription<GpsPosition>? _gpsSub;
   Timer? _clockTimer;
   final _controller = StreamController<LiveGpsSnapshot>.broadcast();
 
-  DateTime? _startedAt;
+  Duration? _startedAtElapsed;
   GpsPosition? _lastAcceptedPoint;
   double _distanceKm = 0.0;
   double _maxKmh = 0.0;
@@ -55,17 +64,20 @@ class LiveGpsTelemetryTracker {
   LatLng? _currentLatLng;
   double? _headingDeg;
   double? _accuracyMeters;
-  DateTime? _lastPositionAt;
+  Duration? _lastPositionElapsed;
+  Duration? _lastAcceptedElapsed;
   final List<LatLng> _trail = <LatLng>[];
   ServiceStatus _status = ServiceStatus.connecting;
   String _statusMessage = 'Iniciando GPS...';
+  bool _suspended = false;
 
   Stream<LiveGpsSnapshot> get stream => _controller.stream;
 
   LiveGpsSnapshot get currentSnapshot => _buildSnapshot();
 
   Future<void> start() async {
-    _startedAt ??= DateTime.now();
+    _suspended = false;
+    _startedAtElapsed ??= _monotonicNow();
     _status = ServiceStatus.connecting;
     _statusMessage = 'Conectando GPS...';
     _emit();
@@ -74,22 +86,31 @@ class LiveGpsTelemetryTracker {
     _gpsSub = _gpsService.positionStream.listen(
       _onPosition,
       onError: (Object error) {
-        _status = ServiceStatus.error;
-        _statusMessage = 'Error GPS: $error';
-        _emit();
+        _markInterrupted('Error GPS: $error', status: ServiceStatus.error);
+      },
+      onDone: () {
+        _markInterrupted('GPS interrumpido');
       },
     );
 
     _clockTimer?.cancel();
-    _clockTimer = Timer.periodic(const Duration(milliseconds: 500), (_) {
-      if (_lastPositionAt != null && DateTime.now().difference(_lastPositionAt!) > const Duration(seconds: 3)) {
+    _clockTimer = Timer.periodic(GpsPolicies.telemetryEmitInterval, (_) {
+      final age = _positionAge;
+      if (age != null &&
+          age >= GpsPolicies.staleTelemetryMaxAge &&
+          _status == ServiceStatus.ready) {
         _status = ServiceStatus.unavailable;
         _statusMessage = 'Señal GPS desactualizada';
+        _currentKmh = 0.0;
       }
       _emit();
     });
 
     final result = await _gpsService.start();
+    if (_suspended) {
+      _emit();
+      return;
+    }
     _status = result.status;
     _statusMessage =
         result.message ?? (result.isReady ? 'GPS activo' : 'Sin GPS');
@@ -100,13 +121,33 @@ class LiveGpsTelemetryTracker {
     }
   }
 
+  /// Invalida la posición actual y corta la entrada de datos al suspender la
+  /// app. Las posiciones que lleguen tarde se ignoran hasta reanudar.
+  void markInterrupted([String message = 'GPS suspendido']) {
+    _suspended = true;
+    _clockTimer?.cancel();
+    _clockTimer = null;
+    unawaited(_gpsSub?.cancel());
+    _gpsSub = null;
+    unawaited(_gpsService.stop());
+    _markInterrupted(message);
+  }
+
+  /// Vuelve a abrir el stream tras reanudar la app. La posición anterior no se
+  /// reutiliza hasta recibir una nueva lectura.
+  Future<void> restartAfterResume() async {
+    _markInterrupted('Reconectando GPS...', status: ServiceStatus.connecting);
+    await start();
+  }
+
   void resetTrip() {
-    _startedAt = DateTime.now();
+    _startedAtElapsed = _monotonicNow();
     _distanceKm = 0.0;
     _maxKmh = 0.0;
     _speedSum = 0.0;
     _samples = 0;
     _lastAcceptedPoint = null;
+    _lastAcceptedElapsed = null;
     _trail.clear();
     if (_currentLatLng != null) {
       _trail.add(_currentLatLng!);
@@ -115,6 +156,7 @@ class LiveGpsTelemetryTracker {
   }
 
   void _onPosition(GpsPosition position) {
+    if (_suspended) return;
     final validCoordinates =
         position.latitude.isFinite &&
         position.longitude.isFinite &&
@@ -130,17 +172,18 @@ class LiveGpsTelemetryTracker {
       return;
     }
 
+    final now = _monotonicNow();
     final point = LatLng(position.latitude, position.longitude);
     _currentLatLng = point;
     _headingDeg = position.heading;
     _accuracyMeters = position.accuracy;
-    _lastPositionAt = position.timestamp;
+    _lastPositionElapsed = now;
     _status = ServiceStatus.ready;
     _statusMessage = 'GPS activo (±${position.accuracy.round()} m)';
 
     // Ruido típico de GPS parado es < 1.5 km/h.
     var kmh = position.speedKmh ?? 0.0;
-    if (kmh < 1.5) {
+    if (kmh < GpsPolicies.stopNoiseMaxSpeedKmh) {
       kmh = 0.0;
     }
 
@@ -151,23 +194,28 @@ class LiveGpsTelemetryTracker {
         LatLng(previous.latitude, previous.longitude),
         point,
       );
-      final elapsedSec =
-          position.timestamp.difference(previous.timestamp).inMilliseconds /
-          1000.0;
+      final elapsedSec = _lastAcceptedElapsed == null
+          ? 0.0
+          : (now - _lastAcceptedElapsed!).inMilliseconds / 1000.0;
 
       // Filtrar saltos irreales o deriva cuando la precisión es muy baja.
-      final goodAccuracy = position.accuracy <= 45.0;
-      if (goodAccuracy && deltaMeters >= 2.5) {
+      final goodAccuracy =
+          position.accuracy <= GpsPolicies.trailMaxAccuracyMeters;
+      if (goodAccuracy && deltaMeters >= GpsPolicies.trailMinDistanceMeters) {
         _distanceKm += deltaMeters / 1000.0;
         _lastAcceptedPoint = position;
+        _lastAcceptedElapsed = now;
         _appendTrail(point);
         if (position.speedMps == null && elapsedSec > 0.2) {
           final derived = (deltaMeters / elapsedSec) * 3.6;
-          kmh = derived < 1.5 ? 0.0 : derived.clamp(0.0, 220.0);
+          kmh = derived < GpsPolicies.stopNoiseMaxSpeedKmh
+              ? 0.0
+              : derived.clamp(0.0, GpsPolicies.maxDerivedSpeedKmh);
         }
       }
     } else {
       _lastAcceptedPoint = position;
+      _lastAcceptedElapsed = now;
       _appendTrail(point);
     }
 
@@ -178,6 +226,28 @@ class LiveGpsTelemetryTracker {
     _emit();
   }
 
+  void _markInterrupted(
+    String message, {
+    ServiceStatus status = ServiceStatus.unavailable,
+  }) {
+    _lastPositionElapsed = null;
+    _lastAcceptedElapsed = null;
+    _lastAcceptedPoint = null;
+    _currentKmh = 0.0;
+    _accuracyMeters = null;
+    _status = status;
+    _statusMessage = message;
+    _emit();
+  }
+
+  Duration? get _positionAge => _ageSince(_lastPositionElapsed);
+
+  Duration? _ageSince(Duration? start) {
+    if (start == null) return null;
+    final age = _monotonicNow() - start;
+    return age.isNegative ? Duration.zero : age;
+  }
+
   void _appendTrail(LatLng point) {
     if (_trail.length > 800) {
       _trail.removeAt(0);
@@ -186,9 +256,7 @@ class LiveGpsTelemetryTracker {
   }
 
   LiveGpsSnapshot _buildSnapshot() {
-    final elapsed = _startedAt == null
-        ? Duration.zero
-        : DateTime.now().difference(_startedAt!);
+    final elapsed = _ageSince(_startedAtElapsed) ?? Duration.zero;
     final avg = _samples == 0 ? 0.0 : _speedSum / _samples;
     final rpm = TachometerZone.virtualRpmForSpeed(_currentKmh);
 
@@ -207,7 +275,7 @@ class LiveGpsTelemetryTracker {
       currentLatLng: _currentLatLng,
       headingDeg: _headingDeg,
       accuracyMeters: _accuracyMeters,
-      lastPositionAt: _lastPositionAt,
+      lastPositionAge: _positionAge,
       trail: List<LatLng>.unmodifiable(_trail),
     );
   }

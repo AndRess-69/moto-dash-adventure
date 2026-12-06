@@ -32,13 +32,35 @@ class _NavigationPanelState extends ConsumerState<NavigationPanel> {
   bool _followGps = true;
   bool _mapReady = false;
   bool _tileError = false;
+  bool _tileRecoveryPending = false;
   int _tileRetry = 0;
   int _consecutiveTileErrors = 0;
+  late TileProvider _tileProvider;
 
   @override
   void initState() {
     super.initState();
     _followGps = ref.read(appSettingsProvider).followGps;
+    _tileProvider = _newTileProvider();
+  }
+
+  TileProvider _newTileProvider() => ref.read(mapTileProviderFactoryProvider)();
+
+  void _registerTileDisplayed(TileImage tile) {
+    if (tile.loadError || !tile.readyToDisplay) return;
+    if (!_tileError && _consecutiveTileErrors == 0) return;
+    if (_tileRecoveryPending) return;
+    _tileRecoveryPending = true;
+    final errorsAtSchedule = _consecutiveTileErrors;
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      _tileRecoveryPending = false;
+      if (!mounted || _consecutiveTileErrors != errorsAtSchedule) return;
+      if (!_tileError && _consecutiveTileErrors == 0) return;
+      setState(() {
+        _tileError = false;
+        _consecutiveTileErrors = 0;
+      });
+    });
   }
 
   void _centerOn(LatLng target, {double? zoom}) {
@@ -68,14 +90,16 @@ class _NavigationPanelState extends ConsumerState<NavigationPanel> {
     }
   }
 
-
   @override
   Widget build(BuildContext context) {
     final mode = ref.watch(telemetryModeProvider);
     final mapSettings = ref.watch(appSettingsProvider);
-    ref.listen<bool>(appSettingsProvider.select((settings) => settings.followGps), (_, next) {
-      if (mounted && _followGps != next) setState(() => _followGps = next);
-    });
+    ref.listen<bool>(
+      appSettingsProvider.select((settings) => settings.followGps),
+      (_, next) {
+        if (mounted && _followGps != next) setState(() => _followGps = next);
+      },
+    );
     final isLive = mode == TelemetryMode.live;
     final trail = ref.watch(activeMapTrailProvider);
     final marker = ref.watch(activeMapPositionProvider);
@@ -84,7 +108,6 @@ class _NavigationPanelState extends ConsumerState<NavigationPanel> {
     final activeRouteState = ref.watch(activeRouteProvider);
     final activeRoute = activeRouteState.route;
     final guide = ref.watch(navigationGuideProvider);
-    final tileProvider = ref.watch(mapTileProviderProvider);
 
     ref.listen<LatLng>(activeMapPositionProvider, (_, next) {
       if (_followGps && mapSettings.followGps && isLive) {
@@ -141,7 +164,12 @@ class _NavigationPanelState extends ConsumerState<NavigationPanel> {
           child: const _DestinationMarker(),
         ),
       if (isLive && gpsConnected && liveSnapshot?.currentLatLng != null)
-        Marker(point: marker, width: 42, height: 42, child: const _PositionMarker()),
+        Marker(
+          point: marker,
+          width: 42,
+          height: 42,
+          child: const _PositionMarker(),
+        ),
     ];
 
     return AdventurePanel(
@@ -183,7 +211,9 @@ class _NavigationPanelState extends ConsumerState<NavigationPanel> {
                           onPositionChanged: (_, hasGesture) {
                             if (hasGesture && _followGps) {
                               setState(() => _followGps = false);
-                              ref.read(appSettingsProvider.notifier).setFollowGps(false);
+                              ref
+                                  .read(appSettingsProvider.notifier)
+                                  .setFollowGps(false);
                             }
                           },
                           interactionOptions: const InteractionOptions(
@@ -198,17 +228,31 @@ class _NavigationPanelState extends ConsumerState<NavigationPanel> {
                                 'https://basemaps.cartocdn.com/rastertiles/voyager/{z}/{x}/{y}.png',
                             fallbackUrl:
                                 'https://tile.openstreetmap.org/{z}/{x}/{y}.png',
-                            userAgentPackageName: 'com.example.moto_dash_adventure',
-                            tileProvider: tileProvider,
+                            userAgentPackageName:
+                                'com.example.moto_dash_adventure',
+                            tileProvider: _tileProvider,
                             maxNativeZoom: 19,
                             maxZoom: 18,
+                            tileBuilder: (context, tileWidget, tile) {
+                              _registerTileDisplayed(tile);
+                              return tileWidget;
+                            },
                             errorTileCallback: (tile, error, stackTrace) {
                               _consecutiveTileErrors++;
-                              final statusCode = RegExp(r'\b[45]\d{2}\b').firstMatch(error.toString())?.group(0) ?? 'no disponible';
+                              final statusCode =
+                                  RegExp(
+                                    r'\b[45]\d{2}\b',
+                                  ).firstMatch(error.toString())?.group(0) ??
+                                  'no disponible';
                               final coordinates = tile.coordinates;
-                              final tileUrl = 'https://basemaps.cartocdn.com/rastertiles/voyager/${coordinates.z}/${coordinates.x}/${coordinates.y}.png';
-                              debugPrint('Map tile error HTTP=$statusCode url=$tileUrl error=$error');
-                              if (_consecutiveTileErrors >= 4 && !_tileError && mounted) {
+                              debugPrint(
+                                'Map tile error HTTP=$statusCode '
+                                '${coordinates.z}/${coordinates.x}/${coordinates.y}: '
+                                '$error',
+                              );
+                              if (_consecutiveTileErrors >= 4 &&
+                                  !_tileError &&
+                                  mounted) {
                                 setState(() => _tileError = true);
                               }
                             },
@@ -218,8 +262,20 @@ class _NavigationPanelState extends ConsumerState<NavigationPanel> {
                           MarkerLayer(markers: markers),
                           RichAttributionWidget(
                             attributions: [
-                              TextSourceAttribution('© OpenStreetMap contributors', onTap: () => AndroidDeviceBridge.openExternalUrl('https://www.openstreetmap.org/copyright')),
-                              TextSourceAttribution('© CARTO', onTap: () => AndroidDeviceBridge.openExternalUrl('https://carto.com/attributions')),
+                              TextSourceAttribution(
+                                '© OpenStreetMap contributors',
+                                onTap: () =>
+                                    AndroidDeviceBridge.openExternalUrl(
+                                      'https://www.openstreetmap.org/copyright',
+                                    ),
+                              ),
+                              TextSourceAttribution(
+                                '© CARTO',
+                                onTap: () =>
+                                    AndroidDeviceBridge.openExternalUrl(
+                                      'https://carto.com/attributions',
+                                    ),
+                              ),
                             ],
                           ),
                         ],
@@ -233,7 +289,10 @@ class _NavigationPanelState extends ConsumerState<NavigationPanel> {
                           children: [
                             if (isLive)
                               _LiveStatusTag(
-                                message: gpsConnected ? (liveSnapshot?.statusMessage ?? 'GPS activo') : 'Sin GPS reciente',
+                                message: gpsConnected
+                                    ? (liveSnapshot?.statusMessage ??
+                                          'GPS activo')
+                                    : 'Sin GPS reciente',
                                 needsLocationAction:
                                     liveSnapshot?.status ==
                                     ServiceStatus.unavailable,
@@ -244,7 +303,10 @@ class _NavigationPanelState extends ConsumerState<NavigationPanel> {
                                 },
                               )
                             else
-                              const _LiveStatusTag(message: 'Sin GPS', needsLocationAction: true),
+                              const _LiveStatusTag(
+                                message: 'Sin GPS',
+                                needsLocationAction: true,
+                              ),
 
                             if (_tileError) ...[
                               const SizedBox(height: 6),
@@ -284,6 +346,7 @@ class _NavigationPanelState extends ConsumerState<NavigationPanel> {
                                           setState(() {
                                             _consecutiveTileErrors = 0;
                                             _tileError = false;
+                                            _tileProvider = _newTileProvider();
                                             _tileRetry++;
                                           });
                                         },
@@ -345,7 +408,7 @@ class _NavigationPanelState extends ConsumerState<NavigationPanel> {
                                   onTap: () {
                                     ref
                                         .read(liveGpsTrackerProvider)
-                                        ?.resetTrip();
+                                        .resetTrip();
                                   },
                                 ),
                               ],

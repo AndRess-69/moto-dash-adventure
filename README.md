@@ -17,11 +17,11 @@ La app inicia en GPS real. No existe modo DEMO de producción. Si no hay señal,
 
 El cálculo de RPM es una aproximación visual derivada de la velocidad GPS; no mide las RPM reales del motor. La marcha se estima por rangos de velocidad; no detecta neutral ni la marcha mecánica real.
 
-Nominatim se consulta solo al enviar manualmente una búsqueda (sin autocompletado), con espera mínima de 1 segundo entre peticiones y caché en memoria. Antes de publicar, completar el User-Agent con un correo o URL de contacto mantenido por el proyecto. Se debe usar un identificador de aplicación/contacto mantenido por el proyecto y respetar la política de Nominatim.
+Nominatim se consulta solo al enviar manualmente una búsqueda (sin autocompletado), con espera mínima de 1 segundo entre peticiones y caché en memoria. La búsqueda se limita a un `viewbox` de ±0,8° alrededor de la posición GPS actual con `bounded=1`. Antes de publicar, completar el User-Agent con un correo o URL de contacto mantenido por el proyecto. Se debe usar un identificador de aplicación/contacto mantenido por el proyecto y respetar la política de Nominatim.
 
 OSRM público se consulta con perfil `driving`, orientado a coche. Por tanto, sus rutas e instrucciones no están optimizadas ni garantizadas para motocicletas. No se cambia el proveedor/perfil hasta una decisión posterior.
 
-Teselas CARTO Voyager aportan más contraste que `dark_all`; la atribución de OpenStreetMap y CARTO abre sus páginas oficiales en Android. El uso de servicios públicos está sujeto a sus políticas y disponibilidad; no se implementa descarga masiva/offline de teselas.
+Teselas CARTO Voyager aportan más contraste que `dark_all`; la atribución de OpenStreetMap y CARTO abre sus páginas oficiales en Android. Cada capa usa su propio `NetworkTileProvider` para evitar cerrar el cliente HTTP compartido al reconstruir el mapa; el aviso de error se oculta y el contador se reinicia cuando vuelven a cargar teselas. El uso de servicios públicos está sujeto a sus políticas y disponibilidad; no se implementa descarga masiva/offline de teselas.
 
 ## Ejecutar
 

@@ -103,7 +103,25 @@ class _NotificationsPanelState extends ConsumerState<NotificationsPanel>
         hasAccess: hasAccess,
       ),
       padding: const EdgeInsets.all(8),
-      child: Column(children: [Expanded(child: content), if (isAndroid && hasAccess && items.isNotEmpty && !safety.actionsAllowed) Padding(padding: const EdgeInsets.only(top: 5), child: Text(safety.reason, style: const TextStyle(color: AdventureColors.orange, fontSize: 8))) ]),
+      child: Column(
+        children: [
+          Expanded(child: content),
+          if (isAndroid &&
+              hasAccess &&
+              items.isNotEmpty &&
+              !safety.actionsAllowed)
+            Padding(
+              padding: const EdgeInsets.only(top: 5),
+              child: Text(
+                safety.reason,
+                style: const TextStyle(
+                  color: AdventureColors.orange,
+                  fontSize: 8,
+                ),
+              ),
+            ),
+        ],
+      ),
     );
   }
 }
@@ -401,11 +419,12 @@ class _NotificationTile extends StatelessWidget {
                             tooltip: 'Abrir app de origen',
                             onTap: () => _openNotification(context),
                           ),
-                        if (actionsAllowed) _MiniAction(
-                          icon: Icons.close,
-                          tooltip: 'Descartar notificación',
-                          onTap: () => _dismiss(context),
-                        ),
+                        if (actionsAllowed)
+                          _MiniAction(
+                            icon: Icons.close,
+                            tooltip: 'Descartar notificación',
+                            onTap: () => _dismiss(context),
+                          ),
                       ],
                     ),
                   ],
@@ -418,9 +437,20 @@ class _NotificationTile extends StatelessWidget {
     );
   }
 
+  bool _blocked(BuildContext context) {
+    if (controller.actionsAllowed) return false;
+    _showMessage(context, 'Acción bloqueada: ${controller.blockReason}');
+    return true;
+  }
+
   Future<void> _markRead(BuildContext context) async {
+    if (_blocked(context)) return;
     final marked = await controller.markAsRead(item.id);
     if (!context.mounted || marked) return;
+    if (!controller.actionsAllowed) {
+      _blocked(context);
+      return;
+    }
     _showMessage(
       context,
       'Esta notificación no ofrece una acción para marcarse como leída.',
@@ -428,25 +458,42 @@ class _NotificationTile extends StatelessWidget {
   }
 
   Future<void> _dismiss(BuildContext context) async {
+    if (_blocked(context)) return;
     final dismissed = await controller.dismiss(item.id);
     if (!context.mounted || dismissed) return;
+    if (!controller.actionsAllowed) {
+      _blocked(context);
+      return;
+    }
     _showMessage(context, 'No se pudo descartar la notificación.');
   }
 
   Future<void> _openNotification(BuildContext context) async {
+    if (_blocked(context)) return;
     final opened = await controller.openNotification(item.id);
     if (!context.mounted || opened) return;
+    if (!controller.actionsAllowed) {
+      _blocked(context);
+      return;
+    }
     _showMessage(context, 'No se pudo abrir la app de origen.');
   }
 
   Future<void> _reply(BuildContext context) async {
+    if (_blocked(context)) return;
     final text = await showDialog<String>(
       context: context,
       builder: (dialogContext) => _QuickReplyDialog(appName: item.appName),
     );
     if (text == null || text.trim().isEmpty) return;
+    if (!context.mounted) return;
+    if (_blocked(context)) return;
     final replied = await controller.reply(item.id, text.trim());
     if (!context.mounted || replied) return;
+    if (!controller.actionsAllowed) {
+      _blocked(context);
+      return;
+    }
     _showMessage(
       context,
       'La app de origen no expone una acción de respuesta compatible.',
@@ -466,18 +513,54 @@ class _NotificationTile extends StatelessWidget {
   }
 }
 
-class _QuickReplyDialog extends StatelessWidget {
+class _QuickReplyDialog extends ConsumerWidget {
   const _QuickReplyDialog({required this.appName});
   final String appName;
-  @override Widget build(BuildContext context) => AlertDialog(
-    backgroundColor: AdventureColors.graphiteLight,
-    title: Text('Respuesta rápida · $appName', style: const TextStyle(color: AdventureColors.white, fontSize: 14)),
-    content: Column(mainAxisSize: MainAxisSize.min, children: [
-      for (final text in const ['Voy en camino.', 'Te llamo luego.', 'Ahora no puedo responder.'])
-        Padding(padding: const EdgeInsets.only(bottom: 6), child: SizedBox(width: double.infinity, child: OutlinedButton(onPressed: () => Navigator.pop(context, text), child: Text(text)))),
-    ]),
-    actions: [TextButton(onPressed: () => Navigator.pop(context), child: const Text('CANCELAR'))],
-  );
+
+  @override
+  Widget build(BuildContext context, WidgetRef ref) {
+    final safety = ref.watch(notificationSafetyProvider);
+    if (!safety.actionsAllowed) {
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (context.mounted) Navigator.of(context).maybePop();
+      });
+    }
+    return AlertDialog(
+      backgroundColor: AdventureColors.graphiteLight,
+      title: Text(
+        'Respuesta rápida · $appName',
+        style: const TextStyle(color: AdventureColors.white, fontSize: 14),
+      ),
+      content: Column(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          for (final text in const [
+            'Voy en camino.',
+            'Te llamo luego.',
+            'Ahora no puedo responder.',
+          ])
+            Padding(
+              padding: const EdgeInsets.only(bottom: 6),
+              child: SizedBox(
+                width: double.infinity,
+                child: OutlinedButton(
+                  onPressed: safety.actionsAllowed
+                      ? () => Navigator.pop(context, text)
+                      : null,
+                  child: Text(text),
+                ),
+              ),
+            ),
+        ],
+      ),
+      actions: [
+        TextButton(
+          onPressed: () => Navigator.pop(context),
+          child: const Text('CANCELAR'),
+        ),
+      ],
+    );
+  }
 }
 
 class _MiniAction extends StatelessWidget {
@@ -508,10 +591,7 @@ class _MiniAction extends StatelessWidget {
 }
 
 String _sourceLabel(NotificationItem item) {
-  final parts = <String>[
-    item.appName,
-    ?_categoryLabel(item.category),
-  ];
+  final parts = <String>[item.appName, ?_categoryLabel(item.category)];
   return parts.join(' · ');
 }
 
