@@ -108,9 +108,14 @@ class _NavigationPanelState extends ConsumerState<NavigationPanel> {
     final activeRouteState = ref.watch(activeRouteProvider);
     final activeRoute = activeRouteState.route;
     final guide = ref.watch(navigationGuideProvider);
+    final initialCenter =
+        marker ?? activeRoute?.destination ?? kNeutralMapCenter;
+    final initialZoom = marker == null && activeRoute == null
+        ? 2.0
+        : mapSettings.initialZoom;
 
-    ref.listen<LatLng>(activeMapPositionProvider, (_, next) {
-      if (_followGps && mapSettings.followGps && isLive) {
+    ref.listen<LatLng?>(activeMapPositionProvider, (_, next) {
+      if (next != null && _followGps && mapSettings.followGps && isLive) {
         _centerOn(next);
       }
     });
@@ -165,7 +170,7 @@ class _NavigationPanelState extends ConsumerState<NavigationPanel> {
         ),
       if (isLive && gpsConnected && liveSnapshot?.currentLatLng != null)
         Marker(
-          point: marker,
+          point: liveSnapshot!.currentLatLng!,
           width: 42,
           height: 42,
           child: const _PositionMarker(),
@@ -190,8 +195,8 @@ class _NavigationPanelState extends ConsumerState<NavigationPanel> {
                       FlutterMap(
                         mapController: _mapController,
                         options: MapOptions(
-                          initialCenter: marker,
-                          initialZoom: mapSettings.initialZoom,
+                          initialCenter: initialCenter,
+                          initialZoom: initialZoom,
                           minZoom: 3,
                           maxZoom: 18,
                           backgroundColor: Colors.transparent,
@@ -307,6 +312,15 @@ class _NavigationPanelState extends ConsumerState<NavigationPanel> {
                                 message: 'Sin GPS',
                                 needsLocationAction: true,
                               ),
+                            if (activeRoute != null &&
+                                (activeRouteState.isRecalculating ||
+                                    activeRouteState.isOffRoute)) ...[
+                              const SizedBox(height: 6),
+                              _RouteStateTag(
+                                isRecalculating:
+                                    activeRouteState.isRecalculating,
+                              ),
+                            ],
 
                             if (_tileError) ...[
                               const SizedBox(height: 6),
@@ -384,6 +398,7 @@ class _NavigationPanelState extends ConsumerState<NavigationPanel> {
                                     : 'Centrar en moto',
                                 active: _followGps,
                                 onTap: () {
+                                  if (marker == null) return;
                                   setState(() => _followGps = true);
                                   _centerOn(marker, zoom: 16.0);
                                 },
@@ -410,6 +425,21 @@ class _NavigationPanelState extends ConsumerState<NavigationPanel> {
                                         .read(liveGpsTrackerProvider)
                                         .resetTrip();
                                   },
+                                ),
+                              ],
+                              if (activeRoute != null) ...[
+                                const SizedBox(height: 6),
+                                _MapActionButton(
+                                  icon: Icons.alt_route,
+                                  tooltip: activeRouteState.isRecalculating
+                                      ? 'Recalculando ruta'
+                                      : 'Recalcular ruta',
+                                  active: activeRouteState.isRecalculating,
+                                  onTap: () => unawaited(
+                                    ref
+                                        .read(activeRouteProvider.notifier)
+                                        .recalculateNow(),
+                                  ),
                                 ),
                               ],
                             ],
@@ -957,6 +987,48 @@ class _ManeuverIconBox extends StatelessWidget {
         _maneuverIcon(guide.maneuver),
         color: AdventureColors.cyan,
         size: compact ? 20 : 24,
+      ),
+    );
+  }
+}
+
+class _RouteStateTag extends StatelessWidget {
+  const _RouteStateTag({required this.isRecalculating});
+
+  final bool isRecalculating;
+
+  @override
+  Widget build(BuildContext context) {
+    final color = isRecalculating
+        ? AdventureColors.cyan
+        : AdventureColors.orange;
+    return Container(
+      key: const Key('route-recalculation-status'),
+      padding: const EdgeInsets.symmetric(horizontal: 9, vertical: 5),
+      decoration: BoxDecoration(
+        color: AdventureColors.graphite.withValues(alpha: 0.88),
+        borderRadius: BorderRadius.circular(7),
+        border: Border.all(color: color.withValues(alpha: 0.65)),
+      ),
+      child: Row(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          Icon(
+            isRecalculating ? Icons.sync : Icons.alt_route,
+            size: 12,
+            color: color,
+          ),
+          const SizedBox(width: 5),
+          Text(
+            isRecalculating ? 'RECALCULANDO RUTA…' : 'FUERA DE RUTA',
+            style: TextStyle(
+              color: color,
+              fontSize: 9,
+              fontWeight: FontWeight.w700,
+              letterSpacing: 0.6,
+            ),
+          ),
+        ],
       ),
     );
   }

@@ -35,14 +35,38 @@ class AndroidDeviceBridge {
     }
   }
 
-  static Future<void> openExternalUrl(String url) async {
-    if (!_isAndroid) return;
+  static const _allowedExternalHosts = <String>{
+    'openstreetmap.org',
+    'carto.com',
+  };
+
+  /// Solo permite enlaces HTTPS de atribución de mapas. Evita abrir esquemas
+  /// arbitrarios o dominios no previstos desde la interfaz.
+  static bool isAllowedExternalUrl(String url) {
+    final uri = Uri.tryParse(url.trim());
+    if (uri == null ||
+        uri.scheme.toLowerCase() != 'https' ||
+        uri.host.isEmpty ||
+        uri.userInfo.isNotEmpty) {
+      return false;
+    }
+    final host = uri.host.toLowerCase();
+    return _allowedExternalHosts.any(
+      (allowed) => host == allowed || host.endsWith('.$allowed'),
+    );
+  }
+
+  static Future<bool> openExternalUrl(String url) async {
+    if (!_isAndroid || !isAllowedExternalUrl(url)) return false;
     try {
-      await _channel.invokeMethod<bool>('openExternalUrl', {'url': url});
+      return await _channel.invokeMethod<bool>('openExternalUrl', {
+            'url': url,
+          }) ??
+          false;
     } on MissingPluginException {
-      // El enlace sigue visible como atribución aunque el host no tenga canal.
+      return false;
     } on PlatformException {
-      // No interrumpir la navegación si no hay aplicación para abrir el enlace.
+      return false;
     }
   }
 

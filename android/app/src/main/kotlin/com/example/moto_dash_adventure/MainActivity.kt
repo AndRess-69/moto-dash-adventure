@@ -136,7 +136,7 @@ class MainActivity : FlutterActivity() {
                     }
                     "openExternalUrl" -> {
                         val url = call.argument<String>("url")
-                        if (url.isNullOrBlank()) {
+                        if (!isAllowedExternalUrl(url)) {
                             result.success(false)
                         } else {
                             try {
@@ -726,6 +726,26 @@ class MainActivity : FlutterActivity() {
             pos += (delta * state.playbackSpeed).toLong()
         }
         return if (durationMs > 0) pos.coerceIn(0L, durationMs) else pos.coerceAtLeast(0L)
+    }
+
+    private fun isAllowedExternalUrl(url: String?): Boolean {
+        if (url.isNullOrBlank()) return false
+        val uri = try {
+            Uri.parse(url)
+        } catch (_: Exception) {
+            return false
+        }
+        if (uri.scheme?.lowercase() != "https" ||
+            uri.host.isNullOrBlank() ||
+            uri.userInfo != null
+        ) {
+            return false
+        }
+        val host = uri.host!!.lowercase()
+        return host == "openstreetmap.org" ||
+            host.endsWith(".openstreetmap.org") ||
+            host == "carto.com" ||
+            host.endsWith(".carto.com")
     }
 
     private fun resolveAppLabel(packageName: String): String {

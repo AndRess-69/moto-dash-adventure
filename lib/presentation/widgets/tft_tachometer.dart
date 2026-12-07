@@ -13,10 +13,6 @@ Color tftZoneColor(TachometerZone zone) {
   };
 }
 
-/// Tacómetro TFT inspirado en el diseño HTML de referencia.
-///
-/// Dibuja un arco de 270° con segmentos, aguja corta, escala 0..12 (x1000),
-/// velocidad central grande y la barra de zonas de velocidad en la parte baja.
 class TftTachometer extends StatelessWidget {
   const TftTachometer({
     super.key,
@@ -41,43 +37,63 @@ class TftTachometer extends StatelessWidget {
   Widget build(BuildContext context) {
     return LayoutBuilder(
       builder: (context, constraints) {
-        final side = constraints.maxHeight;
-        if (side <= 0 || constraints.maxWidth <= 0) return const SizedBox.shrink();
+        if (constraints.maxWidth <= 0 || constraints.maxHeight <= 0) {
+          return const SizedBox.shrink();
+        }
+        final size = constraints.biggest;
+        final geometry = _TachometerGeometry.from(size);
 
         return Semantics(
-          label: 'Tacómetro: ${gpsValid ? _formatRpm(rpm) : 'sin dato'} RPM, ${gpsValid ? speedKmh.round() : 'sin dato'} km/h, ${gpsValid ? 'zona ${_zoneName(zone)}' : 'GPS sin señal'}${showGear ? ', marcha estimada ${gearHasSignal ? gearLabel : 'sin GPS'}' : ''}',
-          child: Center(
-            child: SizedBox(
-              width: constraints.maxWidth,
-              height: side,
-              child: Stack(
-                clipBehavior: Clip.none,
-                children: [
-                  Positioned.fill(
-                    child: CustomPaint(
-                      painter: _TftTachometerPainter(rpm: rpm, zone: zone),
-                    ),
+          label:
+              'Tacómetro: ${gpsValid ? _formatRpm(rpm) : 'sin dato'} RPM, '
+              '${gpsValid ? speedKmh.round() : 'sin dato'} km/h, '
+              '${gpsValid ? 'zona ${_zoneName(zone)}' : 'GPS sin señal'}'
+              '${showGear ? ', marcha estimada ${gearHasSignal ? gearLabel : 'sin GPS'}' : ''}',
+          child: Stack(
+            fit: StackFit.expand,
+            clipBehavior: Clip.none,
+            children: [
+              Positioned.fill(
+                child: CustomPaint(
+                  painter: _TftTachometerPainter(
+                    geometry: geometry,
+                    rpm: rpm,
+                    zone: zone,
                   ),
-                  Positioned(
-                    left: 0,
-                    right: 0,
-                    top: side * 0.365,
-                    child: _CenterReadout(
-                      side: side,
-                      speedKmh: speedKmh,
-                      rpm: rpm,
-                      zone: zone,
-                      showGear: showGear,
-                      gearLabel: gearLabel,
-                      gearHasSignal: gearHasSignal,
-                      gpsValid: gpsValid,
-                    ),
-                  ),
-                  if (gpsValid)
-                    Positioned(left: 0, right: 0, top: side * 0.875, child: _SpeedZoneBar(side: side, speedKmh: speedKmh)),
-                ],
+                ),
               ),
-            ),
+              Positioned(
+                left: size.width * 0.04,
+                right: size.width * 0.04,
+                top: size.height * 0.26,
+                bottom: size.height * 0.16,
+                child: FittedBox(
+                  fit: BoxFit.scaleDown,
+                  alignment: Alignment.center,
+                  child: _CenterReadout(
+                    size: size,
+                    speedKmh: speedKmh,
+                    rpm: rpm,
+                    zone: zone,
+                    showGear: showGear,
+                    gearLabel: gearLabel,
+                    gearHasSignal: gearHasSignal,
+                    gpsValid: gpsValid,
+                  ),
+                ),
+              ),
+              if (gpsValid)
+                Positioned(
+                  left: 0,
+                  right: 0,
+                  bottom: 0,
+                  child: _SpeedZoneBar(
+                    width: geometry.barWidth,
+                    scale: geometry.barScale,
+                    speedKmh: speedKmh,
+                  ),
+                ),
+            ],
           ),
         );
       },
@@ -87,7 +103,7 @@ class TftTachometer extends StatelessWidget {
 
 class _CenterReadout extends StatelessWidget {
   const _CenterReadout({
-    required this.side,
+    required this.size,
     required this.speedKmh,
     required this.rpm,
     required this.zone,
@@ -97,7 +113,7 @@ class _CenterReadout extends StatelessWidget {
     required this.gpsValid,
   });
 
-  final double side;
+  final Size size;
   final double speedKmh;
   final double rpm;
   final TachometerZone zone;
@@ -110,91 +126,129 @@ class _CenterReadout extends StatelessWidget {
   Widget build(BuildContext context) {
     final zoneColor = tftZoneColor(zone);
     final chipTextColor = _zoneChipTextColor(zone);
-    final speedSize = (side * 0.304).clamp(38.0, 170.0);
-    final chipSize = (side * 0.032).clamp(7.0, 18.0);
-    final unitSize = (side * 0.043).clamp(8.0, 24.0);
-    final rpmSize = (side * 0.061).clamp(11.0, 34.0);
-    final rpmUnitSize = (side * 0.036).clamp(7.0, 20.0);
+    final side = math.min(size.width, size.height);
+    final speedSize = math
+        .min(size.height * 0.40, size.width * 0.34)
+        .clamp(36.0, 190.0);
+    final unitSize = (speedSize * 0.15).clamp(8.0, 28.0);
+    final chipSize = (side * 0.033).clamp(7.0, 14.0);
+    final rpmSize = (speedSize * 0.24).clamp(10.0, 42.0);
+    final rpmUnitSize = (rpmSize * 0.62).clamp(7.0, 20.0);
+    final gearSize = (speedSize * 0.52).clamp(26.0, 100.0);
 
     return Column(
       mainAxisSize: MainAxisSize.min,
       children: [
-        if (gpsValid)
-          Container(
-            padding: EdgeInsets.symmetric(horizontal: side * 0.028, vertical: side * 0.007),
-            decoration: BoxDecoration(color: zoneColor, borderRadius: BorderRadius.circular(999)),
-            child: Text('ZONA ${_zoneName(zone)}', style: TextStyle(color: chipTextColor, fontFamily: 'BarlowCondensed', fontSize: chipSize, fontWeight: FontWeight.w600, letterSpacing: side * 0.0025)),
-          )
-        else
-          Text('SIN GPS', style: TextStyle(color: AdventureColors.orange, fontFamily: 'BarlowCondensed', fontSize: chipSize, fontWeight: FontWeight.w800, letterSpacing: 1.2)),
-        SizedBox(height: side * 0.010),
-        Row(
-          mainAxisSize: MainAxisSize.min,
-          crossAxisAlignment: CrossAxisAlignment.center,
-          children: [
-            Column(
-              mainAxisSize: MainAxisSize.min,
-              children: [
-                Text(
-                  gpsValid ? speedKmh.round().toString() : '—',
-                  style: TextStyle(
-                    color: AdventureColors.white,
-                    fontFamily: 'BarlowCondensed',
-                    fontSize: speedSize,
-                    height: 0.86,
-                    fontStyle: FontStyle.italic,
-                    fontWeight: FontWeight.w700,
-                    letterSpacing: -speedSize * 0.012,
-                    fontFeatures: const [FontFeature.tabularFigures()],
+        Container(
+          padding: EdgeInsets.symmetric(
+            horizontal: side * 0.030,
+            vertical: side * 0.007,
+          ),
+          decoration: BoxDecoration(
+            color: gpsValid ? zoneColor : AdventureColors.orange,
+            borderRadius: BorderRadius.circular(999),
+          ),
+          child: Text(
+            gpsValid ? 'ZONA ${_zoneName(zone)}' : 'SIN GPS',
+            key: const Key('dash-gps-status'),
+            style: TextStyle(
+              color: gpsValid ? chipTextColor : const Color(0xFF201500),
+              fontFamily: 'BarlowCondensed',
+              fontSize: chipSize,
+              fontWeight: FontWeight.w700,
+              letterSpacing: side * 0.0025,
+            ),
+          ),
+        ),
+        SizedBox(height: side * 0.012),
+        FittedBox(
+          fit: BoxFit.scaleDown,
+          child: Row(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.center,
+            children: [
+              Column(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  Text(
+                    gpsValid ? speedKmh.round().toString() : '—',
+                    key: const Key('dash-speed-value'),
+                    style: TextStyle(
+                      color: AdventureColors.white,
+                      fontFamily: 'BarlowCondensed',
+                      fontSize: speedSize,
+                      height: 0.84,
+                      fontStyle: FontStyle.italic,
+                      fontWeight: FontWeight.w800,
+                      letterSpacing: -speedSize * 0.012,
+                      fontFeatures: const [FontFeature.tabularFigures()],
+                      shadows: [
+                        Shadow(
+                          color: AdventureColors.iceBlue.withValues(
+                            alpha: 0.18,
+                          ),
+                          blurRadius: speedSize * 0.12,
+                        ),
+                      ],
+                    ),
                   ),
-                ),
-                SizedBox(height: side * 0.003),
-                Text(
-                  'KM/H',
-                  style: TextStyle(
-                    color: AdventureColors.muted,
-                    fontFamily: 'BarlowCondensed',
-                    fontSize: unitSize,
-                    fontWeight: FontWeight.w500,
-                    letterSpacing: unitSize * 0.20,
+                  SizedBox(height: side * 0.002),
+                  Text(
+                    'KM/H',
+                    style: TextStyle(
+                      color: AdventureColors.iceBlue,
+                      fontFamily: 'BarlowCondensed',
+                      fontSize: unitSize,
+                      height: 1,
+                      fontWeight: FontWeight.w600,
+                      letterSpacing: unitSize * 0.18,
+                    ),
                   ),
+                ],
+              ),
+              if (showGear) ...[
+                SizedBox(width: speedSize * 0.14),
+                _GearReadout(
+                  size: gearSize,
+                  label: gearLabel,
+                  hasSignal: gearHasSignal && gpsValid,
                 ),
               ],
-            ),
-            if (showGear) ...[
-              SizedBox(width: side * 0.055),
-              _GearReadout(side: side, label: gearLabel, hasSignal: gearHasSignal),
             ],
-          ],
+          ),
         ),
-        SizedBox(height: side * 0.026),
-        Row(
-          mainAxisSize: MainAxisSize.min,
-          crossAxisAlignment: CrossAxisAlignment.baseline,
-          textBaseline: TextBaseline.alphabetic,
-          children: [
-            Text(
-              gpsValid ? _formatRpm(rpm) : '—',
-              style: TextStyle(
-                color: AdventureColors.white,
-                fontFamily: 'BarlowCondensed',
-                fontSize: rpmSize,
-                fontWeight: FontWeight.w600,
-                letterSpacing: 0.5,
+        SizedBox(height: side * 0.018),
+        FittedBox(
+          fit: BoxFit.scaleDown,
+          child: Row(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.baseline,
+            textBaseline: TextBaseline.alphabetic,
+            children: [
+              Text(
+                gpsValid ? _formatRpm(rpm) : '—',
+                key: const Key('dash-rpm-value'),
+                style: TextStyle(
+                  color: AdventureColors.white,
+                  fontFamily: 'BarlowCondensed',
+                  fontSize: rpmSize,
+                  fontWeight: FontWeight.w600,
+                  letterSpacing: 0.5,
+                ),
               ),
-            ),
-            SizedBox(width: side * 0.010),
-            Text(
-              'RPM EST.',
-              style: TextStyle(
-                color: AdventureColors.muted,
-                fontFamily: 'BarlowCondensed',
-                fontSize: rpmUnitSize,
-                fontWeight: FontWeight.w500,
-                letterSpacing: rpmUnitSize * 0.16,
+              SizedBox(width: side * 0.010),
+              Text(
+                'RPM EST.',
+                style: TextStyle(
+                  color: AdventureColors.muted,
+                  fontFamily: 'BarlowCondensed',
+                  fontSize: rpmUnitSize,
+                  fontWeight: FontWeight.w600,
+                  letterSpacing: rpmUnitSize * 0.16,
+                ),
               ),
-            ),
-          ],
+            ],
+          ),
         ),
       ],
     );
@@ -203,75 +257,121 @@ class _CenterReadout extends StatelessWidget {
 
 class _GearReadout extends StatelessWidget {
   const _GearReadout({
-    required this.side,
+    required this.size,
     required this.label,
     required this.hasSignal,
   });
 
-  final double side;
+  final double size;
   final String label;
   final bool hasSignal;
 
   @override
   Widget build(BuildContext context) {
-    final labelSize = (side * 0.027).clamp(6.0, 15.0);
-    final valueSize = (side * 0.095).clamp(16.0, 40.0);
+    final labelSize = (size * 0.22).clamp(7.0, 18.0);
     final color = hasSignal ? AdventureColors.cyan : AdventureColors.muted;
     return CustomPaint(
-      painter: _DashedGearBorder(color: hasSignal ? AdventureColors.orange : AdventureColors.muted),
+      painter: _DashedGearBorder(
+        color: hasSignal ? AdventureColors.orange : AdventureColors.muted,
+        strokeWidth: (size * 0.025).clamp(1.0, 2.4),
+      ),
       child: Padding(
-        padding: EdgeInsets.symmetric(horizontal: side * .018, vertical: side * .006),
-        child: Row(mainAxisSize: MainAxisSize.min, crossAxisAlignment: CrossAxisAlignment.baseline, textBaseline: TextBaseline.alphabetic, children: [
-          Text(hasSignal ? '~' : '—', style: TextStyle(color: color, fontFamily: 'BarlowCondensed', fontSize: valueSize, fontWeight: FontWeight.w800)),
-          SizedBox(width: side * .008),
-          Text(hasSignal ? label : 'SIN GPS', style: TextStyle(color: color, fontFamily: 'BarlowCondensed', fontSize: hasSignal ? valueSize : labelSize, fontWeight: FontWeight.w800)),
-          SizedBox(width: side * .012),
-          Text('EST', style: TextStyle(color: AdventureColors.orange, fontFamily: 'BarlowCondensed', fontSize: labelSize, fontWeight: FontWeight.w800, letterSpacing: .7)),
-        ]),
+        padding: EdgeInsets.symmetric(
+          horizontal: size * 0.18,
+          vertical: size * 0.10,
+        ),
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            Text(
+              hasSignal ? '~$label' : '—',
+              key: const Key('dash-gear-value'),
+              style: TextStyle(
+                color: color,
+                fontFamily: 'BarlowCondensed',
+                fontSize: size,
+                height: 0.86,
+                fontStyle: FontStyle.italic,
+                fontWeight: FontWeight.w800,
+              ),
+            ),
+            SizedBox(height: size * 0.055),
+            Text(
+              hasSignal ? 'EST' : 'SIN GPS',
+              style: TextStyle(
+                color: hasSignal
+                    ? AdventureColors.orange
+                    : AdventureColors.muted,
+                fontFamily: 'BarlowCondensed',
+                fontSize: hasSignal ? labelSize : labelSize * 0.78,
+                fontWeight: FontWeight.w800,
+                letterSpacing: 0.8,
+              ),
+            ),
+          ],
+        ),
       ),
     );
   }
 }
 
 class _DashedGearBorder extends CustomPainter {
-  const _DashedGearBorder({required this.color});
+  const _DashedGearBorder({required this.color, required this.strokeWidth});
+
   final Color color;
-  @override void paint(Canvas canvas, Size size) {
-    final rect = RRect.fromRectAndRadius(Offset.zero & size, const Radius.circular(7));
+  final double strokeWidth;
+
+  @override
+  void paint(Canvas canvas, Size size) {
+    final radius = math.min(size.shortestSide * 0.16, 10.0);
+    final rect = RRect.fromRectAndRadius(
+      Offset.zero & size,
+      Radius.circular(radius),
+    );
     final path = Path()..addRRect(rect);
-    final paint = Paint()..color = color..style = PaintingStyle.stroke..strokeWidth = 1.2;
+    final paint = Paint()
+      ..color = color
+      ..style = PaintingStyle.stroke
+      ..strokeWidth = strokeWidth;
     for (final metric in path.computeMetrics()) {
       var distance = 0.0;
       while (distance < metric.length) {
-        final end = (distance + 4).clamp(0.0, metric.length);
+        final end = (distance + 5).clamp(0.0, metric.length);
         canvas.drawPath(metric.extractPath(distance, end), paint);
-        distance += 7;
+        distance += 8;
       }
     }
   }
-  @override bool shouldRepaint(covariant _DashedGearBorder oldDelegate) => oldDelegate.color != color;
+
+  @override
+  bool shouldRepaint(covariant _DashedGearBorder oldDelegate) {
+    return oldDelegate.color != color || oldDelegate.strokeWidth != strokeWidth;
+  }
 }
 
 class _SpeedZoneBar extends StatelessWidget {
-  const _SpeedZoneBar({required this.side, required this.speedKmh});
+  const _SpeedZoneBar({
+    required this.width,
+    required this.scale,
+    required this.speedKmh,
+  });
 
-  final double side;
+  final double width;
+  final double scale;
   final double speedKmh;
 
   @override
   Widget build(BuildContext context) {
-    final scale = (side / 560).clamp(0.35, 1.0);
-    final barWidth = side * 0.554;
     final labelSize = (15 * scale).clamp(6.5, 15.0);
     final ratio = (speedKmh / TachometerZone.maxVisualKmh).clamp(0.0, 1.0);
     const cruiseRatio = TachometerZone.cruiseKmh / TachometerZone.maxVisualKmh;
     final segmentGap = (2 * scale).clamp(1.0, 2.0);
     final barRadius = Radius.circular(6 * scale);
-    final cruiseLabel = barWidth < 195 ? '75' : '75 · CRUCERO';
+    final cruiseLabel = width < 195 ? '75' : '75 · CRUCERO';
 
     return Center(
       child: SizedBox(
-        width: barWidth,
+        width: width,
         child: Column(
           mainAxisSize: MainAxisSize.min,
           children: [
@@ -281,9 +381,9 @@ class _SpeedZoneBar extends StatelessWidget {
                 clipBehavior: Clip.none,
                 children: [
                   Positioned(
-                    left: (barWidth * ratio - 8 * scale).clamp(
+                    left: (width * ratio - 8 * scale).clamp(
                       0.0,
-                      barWidth - 16 * scale,
+                      width - 16 * scale,
                     ),
                     top: 0,
                     child: CustomPaint(
@@ -341,7 +441,7 @@ class _SpeedZoneBar extends StatelessWidget {
                     ),
                   ),
                   Positioned(
-                    left: barWidth * cruiseRatio - 1.5 * scale,
+                    left: width * cruiseRatio - 1.5 * scale,
                     top: -5 * scale,
                     bottom: -5 * scale,
                     child: Container(
@@ -367,7 +467,7 @@ class _SpeedZoneBar extends StatelessWidget {
                     child: _BarLabel(text: '0', size: labelSize),
                   ),
                   Positioned(
-                    left: barWidth * cruiseRatio,
+                    left: width * cruiseRatio,
                     top: 0,
                     child: FractionalTranslation(
                       translation: const Offset(-0.5, 0),
@@ -436,9 +536,52 @@ class _MarkerPainter extends CustomPainter {
   bool shouldRepaint(covariant CustomPainter oldDelegate) => false;
 }
 
-class _TftTachometerPainter extends CustomPainter {
-  _TftTachometerPainter({required this.rpm, required this.zone});
+class _TachometerGeometry {
+  const _TachometerGeometry({
+    required this.size,
+    required this.center,
+    required this.radiusX,
+    required this.radiusY,
+    required this.barWidth,
+    required this.barScale,
+  });
 
+  factory _TachometerGeometry.from(Size size) {
+    final width = size.width;
+    final height = size.height;
+    final radiusY = math.min(height * 0.78, width * 0.62);
+    final radiusX = math.min(width * 0.47, radiusY * 1.15);
+    final centerY = math.min(
+      height * 0.88,
+      math.max(radiusY + height * 0.04, height * 0.74),
+    );
+
+    return _TachometerGeometry(
+      size: size,
+      center: Offset(width / 2, centerY),
+      radiusX: radiusX,
+      radiusY: radiusY,
+      barWidth: math.min(width * 0.74, math.max(190.0, radiusX * 1.78)),
+      barScale: (height / 430).clamp(0.55, 1.0),
+    );
+  }
+
+  final Size size;
+  final Offset center;
+  final double radiusX;
+  final double radiusY;
+  final double barWidth;
+  final double barScale;
+}
+
+class _TftTachometerPainter extends CustomPainter {
+  _TftTachometerPainter({
+    required this.geometry,
+    required this.rpm,
+    required this.zone,
+  });
+
+  final _TachometerGeometry geometry;
   final double rpm;
   final TachometerZone zone;
 
@@ -448,34 +591,28 @@ class _TftTachometerPainter extends CustomPainter {
 
   @override
   void paint(Canvas canvas, Size size) {
-    final side = math.min(size.width, size.height);
-    if (side <= 0) return;
-    final radius = math.min(size.width * 0.46, size.height * 0.66);
-    final center = Offset(size.width / 2, size.height * 0.68);
-    final outerRadius = radius * 0.98;
-    final innerRadius = radius * 0.88;
-    final ringRadius = (outerRadius + innerRadius) / 2;
-    final ringWidth = outerRadius - innerRadius;
+    final radius = math.min(geometry.radiusX, geometry.radiusY);
+    if (radius <= 0) return;
     final ratio = (rpm / _maxRpm).clamp(0.0, 1.0);
-    final labelSize = (side * 0.061).clamp(10.0, 34.0);
+    final labelSize = (radius * 0.105).clamp(9.0, 25.0);
 
-    _paintRing(canvas, center, ringRadius, ringWidth, ratio);
-    _paintScale(canvas, center, size, labelSize);
-    _paintTopCaption(canvas, side, center.dx);
-    _paintNeedle(canvas, center, side, ratio);
+    _paintRing(canvas, ratio);
+    _paintScale(canvas, labelSize);
+    _paintTopCaption(canvas);
+    _paintNeedle(canvas, ratio);
   }
 
-  void _paintRing(
-    Canvas canvas,
-    Offset center,
-    double radius,
-    double width,
-    double ratio,
-  ) {
-    const segments = 72;
+  void _paintRing(Canvas canvas, double ratio) {
+    const segments = 64;
     final segmentSweep = _sweepAngle / segments;
     final gap = segmentSweep * 0.30;
-    final rect = Rect.fromCircle(center: center, radius: radius);
+    final rect = Rect.fromCenter(
+      center: geometry.center,
+      width: geometry.radiusX * 1.88,
+      height: geometry.radiusY * 1.88,
+    );
+    final strokeWidth = (math.min(geometry.radiusX, geometry.radiusY) * 0.082)
+        .clamp(2.0, 26.0);
 
     for (var i = 0; i < segments; i++) {
       final startRatio = i / segments;
@@ -484,9 +621,9 @@ class _TftTachometerPainter extends CustomPainter {
       final lit = midRatio <= ratio;
       final paint = Paint()
         ..style = PaintingStyle.stroke
-        ..strokeWidth = width
+        ..strokeWidth = strokeWidth
         ..strokeCap = StrokeCap.butt
-        ..color = lit ? _ringColor(midRatio) : AdventureColors.unlit;
+        ..color = lit ? _ringColor(midRatio) : const Color(0xFF1A2026);
       canvas.drawArc(
         rect,
         _startAngle + _sweepAngle * startRatio,
@@ -519,82 +656,92 @@ class _TftTachometerPainter extends CustomPainter {
     )!;
   }
 
-  void _paintScale(
-    Canvas canvas,
-    Offset center,
-    Size size,
-    double labelSize,
-  ) {
-    final side = math.min(size.width, size.height);
-    final tickPaint = Paint()
-      ..color = AdventureColors.white
-      ..strokeWidth = (side * 0.007).clamp(1.0, 4.0)
-      ..strokeCap = StrokeCap.round;
-    final radius = math.min(size.width * .46, size.height * .66);
-    final labelRadius = radius * .75;
-    final tickInner = radius * .88;
-    final tickOuter = radius * .96;
+  void _paintScale(Canvas canvas, double labelSize) {
+    final center = geometry.center;
+    final radiusX = geometry.radiusX;
+    final radiusY = geometry.radiusY;
+    final tickPaint = Paint()..strokeCap = StrokeCap.round;
 
-    for (var i = 0; i <= 6; i++) {
-      final angle = _startAngle + _sweepAngle * (i / 6);
-      final tickStart = Offset(
-        center.dx + tickInner * math.cos(angle),
-        center.dy + tickInner * math.sin(angle),
-      );
-      final tickEnd = Offset(
-        center.dx + tickOuter * math.cos(angle),
-        center.dy + tickOuter * math.sin(angle),
-      );
-      canvas.drawLine(tickStart, tickEnd, tickPaint);
-
-      _paintText(
-        canvas,
+    for (var i = 0; i <= 12; i++) {
+      final angle = _startAngle + _sweepAngle * (i / 12);
+      final major = i.isEven;
+      final outer = major ? 0.985 : 0.955;
+      final inner = major ? 0.915 : 0.935;
+      final cos = math.cos(angle);
+      final sin = math.sin(angle);
+      tickPaint
+        ..color = major
+            ? AdventureColors.white.withValues(alpha: 0.88)
+            : AdventureColors.muted.withValues(alpha: 0.55)
+        ..strokeWidth = major
+            ? (radiusX * 0.010).clamp(1.2, 4.0)
+            : (radiusX * 0.006).clamp(0.8, 2.2);
+      canvas.drawLine(
         Offset(
-          center.dx + labelRadius * math.cos(angle),
-          center.dy + labelRadius * math.sin(angle),
+          center.dx + radiusX * inner * cos,
+          center.dy + radiusY * inner * sin,
         ),
-        (i * 2).toString(),
-        labelSize,
-        AdventureColors.white,
-        FontWeight.w700,
-        italic: true,
+        Offset(
+          center.dx + radiusX * outer * cos,
+          center.dy + radiusY * outer * sin,
+        ),
+        tickPaint,
       );
+
+      if (major) {
+        _paintText(
+          canvas,
+          Offset(
+            center.dx + radiusX * 0.815 * cos,
+            center.dy + radiusY * 0.795 * sin,
+          ),
+          i.toString(),
+          labelSize,
+          AdventureColors.white,
+          FontWeight.w700,
+          italic: true,
+        );
+      }
     }
   }
 
-  void _paintTopCaption(Canvas canvas, double side, double centerX) {
+  void _paintTopCaption(Canvas canvas) {
     _paintText(
       canvas,
-      Offset(centerX, side * 0.10),
-      'x1000 r/min',
-      (side * 0.027).clamp(7.0, 15.0),
+      Offset(geometry.center.dx, geometry.size.height * 0.025),
+      'x1000 rpm · EST.',
+      (geometry.size.height * 0.030).clamp(7.0, 14.0),
       AdventureColors.soft,
       FontWeight.w600,
-      letterSpacing: 2,
+      letterSpacing: 1.6,
     );
   }
 
-  void _paintNeedle(Canvas canvas, Offset center, double side, double ratio) {
+  void _paintNeedle(Canvas canvas, double ratio) {
     final angle = _startAngle + _sweepAngle * ratio;
-    final radius = side * .66;
-    final inner = radius * 0.62;
-    final outer = radius * 0.92;
+    final center = geometry.center;
+    final cos = math.cos(angle);
+    final sin = math.sin(angle);
+    final inner = 0.82;
+    final outer = 0.965;
     final start = Offset(
-      center.dx + inner * math.cos(angle),
-      center.dy + inner * math.sin(angle),
+      center.dx + geometry.radiusX * inner * cos,
+      center.dy + geometry.radiusY * inner * sin,
     );
     final end = Offset(
-      center.dx + outer * math.cos(angle),
-      center.dy + outer * math.sin(angle),
+      center.dx + geometry.radiusX * outer * cos,
+      center.dy + geometry.radiusY * outer * sin,
     );
+    final strokeWidth = (math.min(geometry.radiusX, geometry.radiusY) * 0.012)
+        .clamp(2.0, 7.0);
     final glow = Paint()
-      ..color = AdventureColors.red.withValues(alpha: 0.35)
-      ..strokeWidth = (side * 0.012).clamp(2.0, 7.0)
+      ..color = AdventureColors.red.withValues(alpha: 0.36)
+      ..strokeWidth = strokeWidth * 1.8
       ..strokeCap = StrokeCap.round
       ..maskFilter = const MaskFilter.blur(BlurStyle.normal, 5);
     final needle = Paint()
       ..color = AdventureColors.red
-      ..strokeWidth = (side * 0.0107).clamp(2.0, 6.0)
+      ..strokeWidth = strokeWidth
       ..strokeCap = StrokeCap.round;
     canvas.drawLine(start, end, glow);
     canvas.drawLine(start, end, needle);
@@ -632,7 +779,9 @@ class _TftTachometerPainter extends CustomPainter {
 
   @override
   bool shouldRepaint(_TftTachometerPainter oldDelegate) {
-    return oldDelegate.rpm != rpm || oldDelegate.zone != zone;
+    return oldDelegate.rpm != rpm ||
+        oldDelegate.zone != zone ||
+        oldDelegate.geometry.size != geometry.size;
   }
 }
 

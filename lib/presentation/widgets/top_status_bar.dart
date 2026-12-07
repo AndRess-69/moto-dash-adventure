@@ -24,7 +24,9 @@ class TopStatusBar extends ConsumerWidget {
     final battery = ref.watch(batteryLevelProvider).asData?.value;
 
     final isLive = telemetryMode == TelemetryMode.live;
-    final leftLabel = gpsConnected ? (liveSnapshot?.statusMessage ?? 'GPS activo') : 'SIN GPS';
+    final leftLabel = gpsConnected
+        ? (liveSnapshot?.statusMessage ?? 'GPS activo')
+        : 'SIN GPS';
 
     final hh = clock.hour.toString().padLeft(2, '0');
     final mm = clock.minute.toString().padLeft(2, '0');
@@ -76,7 +78,6 @@ class TopStatusBar extends ConsumerWidget {
                         fontWeight: FontWeight.w500,
                       ),
                     ),
-
                   ],
                 ),
               ),
@@ -103,7 +104,12 @@ class TopStatusBar extends ConsumerWidget {
                 child: Row(
                   mainAxisSize: MainAxisSize.min,
                   children: [
-                    _GpsModeButton(isLive: true, gpsConnected: gpsConnected, scale: heightScale, onTap: null),
+                    _GpsModeButton(
+                      isLive: true,
+                      gpsConnected: gpsConnected,
+                      scale: heightScale,
+                      onTap: null,
+                    ),
                     SizedBox(width: 16 * heightScale),
                     _BluetoothButton(
                       snapshot: bluetooth,
@@ -111,7 +117,8 @@ class TopStatusBar extends ConsumerWidget {
                       onTap: () => showBluetoothStatusSheet(context),
                     ),
                     SizedBox(width: 16 * heightScale),
-                    if (battery != null) _BatteryItem(level: battery, scale: heightScale),
+                    if (battery != null)
+                      _BatteryItem(level: battery, scale: heightScale),
                     SizedBox(width: 8 * heightScale),
                     _SettingsButton(
                       scale: heightScale,
@@ -211,11 +218,27 @@ class _BluetoothButton extends StatelessWidget {
     final available = snapshot?.supported ?? false;
     final connected = snapshot?.audioConnected ?? false;
     final enabled = snapshot?.enabled ?? false;
-    final color = connected ? AdventureColors.cyan : (available && enabled ? AdventureColors.orange : AdventureColors.muted);
-    final label = !available ? 'BT N/D' : connected ? 'AUDIO BT' : enabled ? 'BT ACTIVO' : 'BT OFF';
+    final color = connected
+        ? AdventureColors.cyan
+        : (available && enabled
+              ? AdventureColors.orange
+              : AdventureColors.muted);
+    final label = !available
+        ? 'BT N/D'
+        : connected
+        ? 'AUDIO BT'
+        : enabled
+        ? 'BT ACTIVO'
+        : 'BT OFF';
 
     return Tooltip(
-      message: !available ? 'Bluetooth no disponible' : connected ? 'Audio Bluetooth conectado' : enabled ? 'Bluetooth activado sin audio conectado' : 'Bluetooth desactivado',
+      message: !available
+          ? 'Bluetooth no disponible'
+          : connected
+          ? 'Audio Bluetooth conectado'
+          : enabled
+          ? 'Bluetooth activado sin audio conectado'
+          : 'Bluetooth desactivado',
       child: InkWell(
         onTap: onTap,
         borderRadius: BorderRadius.circular(8),

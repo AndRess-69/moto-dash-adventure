@@ -38,8 +38,12 @@ final bluetoothServiceProvider = Provider<BluetoothService>((ref) {
   }
   return UnavailableBluetoothService();
 });
-final bluetoothStatusProvider = StreamProvider<ServiceState<BluetoothSnapshot>>((ref) => ref.watch(bluetoothServiceProvider).statusStream);
-final bluetoothSnapshotProvider = Provider<BluetoothSnapshot?>((ref) => ref.watch(bluetoothStatusProvider).asData?.value.data);
+final bluetoothStatusProvider = StreamProvider<ServiceState<BluetoothSnapshot>>(
+  (ref) => ref.watch(bluetoothServiceProvider).statusStream,
+);
+final bluetoothSnapshotProvider = Provider<BluetoothSnapshot?>(
+  (ref) => ref.watch(bluetoothStatusProvider).asData?.value.data,
+);
 
 final mediaServiceProvider = Provider<MediaService>((ref) {
   if (!kIsWeb && isAndroidHost) {
@@ -59,4 +63,6 @@ final notificationServiceProvider = Provider<NotificationService>((ref) {
   return UnavailableNotificationService();
 });
 
-final orientationServiceProvider = Provider<OrientationService>((ref) => const FlutterOrientationService());
+final orientationServiceProvider = Provider<OrientationService>(
+  (ref) => const FlutterOrientationService(),
+);

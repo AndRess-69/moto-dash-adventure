@@ -7,7 +7,8 @@ class UnavailableBluetoothService implements BluetoothService {
     message: 'Bluetooth no disponible en esta plataforma',
   );
   @override
-  Stream<ServiceState<BluetoothSnapshot>> get statusStream => Stream.value(_state);
+  Stream<ServiceState<BluetoothSnapshot>> get statusStream =>
+      Stream.value(_state);
   @override
   Future<ServiceState<BluetoothSnapshot>> refresh() async => _state;
   @override

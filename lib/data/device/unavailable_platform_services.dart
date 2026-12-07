@@ -7,9 +7,15 @@ import '../../services/interfaces/media_service.dart';
 import '../../services/interfaces/notification_service.dart';
 
 class UnavailableGpsService implements GpsService {
-  @override Stream<GpsPosition> get positionStream => const Stream<GpsPosition>.empty();
-  @override Future<ServiceState<GpsPosition>> start() async => const ServiceState(status: ServiceStatus.unavailable, message: 'GPS no disponible en esta plataforma');
-  @override Future<void> stop() async {}
+  @override
+  Stream<GpsPosition> get positionStream => const Stream<GpsPosition>.empty();
+  @override
+  Future<ServiceState<GpsPosition>> start() async => const ServiceState(
+    status: ServiceStatus.unavailable,
+    message: 'GPS no disponible en esta plataforma',
+  );
+  @override
+  Future<void> stop() async {}
 }
 
 class UnavailableMediaService implements MediaService {
@@ -18,7 +24,10 @@ class UnavailableMediaService implements MediaService {
   @override
   Stream<Duration> get positionStream => const Stream<Duration>.empty();
   @override
-  Future<ServiceState<MediaTrack>> play() async => const ServiceState(status: ServiceStatus.unavailable, message: 'Control multimedia no disponible en esta plataforma');
+  Future<ServiceState<MediaTrack>> play() async => const ServiceState(
+    status: ServiceStatus.unavailable,
+    message: 'Control multimedia no disponible en esta plataforma',
+  );
   @override
   Future<void> pause() async {}
   @override
@@ -29,7 +38,8 @@ class UnavailableMediaService implements MediaService {
 
 class UnavailableNotificationService implements NotificationService {
   @override
-  Stream<List<NotificationItem>> get notificationsStream => Stream.value(const <NotificationItem>[]);
+  Stream<List<NotificationItem>> get notificationsStream =>
+      Stream.value(const <NotificationItem>[]);
   @override
   Future<void> show({required String title, required String body}) async {}
   @override

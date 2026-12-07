@@ -78,7 +78,7 @@ void main() {
           clockProvider.overrideWith(
             (ref) => Stream.value(DateTime(2026, 12, 5, 20, 35)),
           ),
-          batteryLevelProvider.overrideWith((ref) async => null),
+          batteryLevelProvider.overrideWith((ref) => Stream<int?>.value(null)),
         ],
         child: MaterialApp(
           theme: AdventureTheme.dark,
