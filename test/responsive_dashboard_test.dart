@@ -1,6 +1,4 @@
-import 'dart:convert';
 import 'package:flutter/material.dart';
-import 'package:flutter_map/flutter_map.dart';
 import 'package:latlong2/latlong.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -15,7 +13,8 @@ import 'package:moto_dash_adventure/domain/models/tachometer_zone.dart';
 import 'package:moto_dash_adventure/domain/models/vehicle_speed.dart';
 import 'package:moto_dash_adventure/presentation/providers/dashboard_providers.dart';
 import 'package:moto_dash_adventure/presentation/screens/dashboard_screen.dart';
-import 'package:moto_dash_adventure/presentation/widgets/tft_tachometer.dart';
+import 'package:moto_dash_adventure/presentation/widgets/map/navigation_map.dart';
+import 'package:moto_dash_adventure/features/dash_v2/widgets/dash_tachometer.dart';
 
 const _telemetry = RideTelemetry(
   speed: VehicleSpeed(value: 62),
@@ -26,15 +25,6 @@ const _telemetry = RideTelemetry(
   maxKmh: 62,
   elapsed: Duration.zero,
 );
-
-class _TransparentTileProvider extends TileProvider {
-  static final _pixel = base64Decode(
-    'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNkYAAAAAYAAjCB0C8AAAAASUVORK5CYII=',
-  );
-  @override
-  ImageProvider getImage(TileCoordinates coordinates, TileLayer options) =>
-      MemoryImage(_pixel);
-}
 
 void main() {
   testWidgets('navegación principal conserva DASH, MAPA y MEDIA', (
@@ -60,8 +50,8 @@ void main() {
               ),
             ),
           ),
-          mapTileProviderFactoryProvider.overrideWithValue(
-            () => _TransparentTileProvider(),
+          navigationMapBuilderProvider.overrideWithValue(
+            (context, config) => const ColoredBox(color: Color(0xFF11181D)),
           ),
           notificationSafetyProvider.overrideWith(
             (ref) => NotificationSafetyController(
@@ -88,13 +78,27 @@ void main() {
     );
     await tester.pump();
     await tester.pump(const Duration(milliseconds: 350));
-    expect(find.byType(TftTachometer), findsOneWidget);
+    expect(find.byType(DashTachometer), findsOneWidget);
     expect(find.text('DASH'), findsWidgets);
-    await tester.tap(find.widgetWithText(OutlinedButton, 'MAPA'));
+    await tester.tap(
+      find
+          .ancestor(
+            of: find.text('MAPA'),
+            matching: find.byType(GestureDetector),
+          )
+          .first,
+    );
     await tester.pump();
     await tester.pump(const Duration(milliseconds: 500));
-    expect(find.text('DESTINO Y PARADAS'), findsOneWidget);
-    await tester.tap(find.widgetWithText(OutlinedButton, 'MEDIA'));
+    expect(find.text('BUSCAR LUGAR O DESTINO'), findsOneWidget);
+    await tester.tap(
+      find
+          .ancestor(
+            of: find.text('MEDIA'),
+            matching: find.byType(GestureDetector),
+          )
+          .first,
+    );
     await tester.pump();
     await tester.pump(const Duration(milliseconds: 500));
     expect(find.text('NOTIFICACIONES'), findsOneWidget);

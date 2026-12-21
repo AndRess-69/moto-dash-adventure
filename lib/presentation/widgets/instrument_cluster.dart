@@ -5,6 +5,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../core/theme/adventure_colors.dart';
 import '../../domain/models/gear_estimate.dart';
+import '../../domain/models/motorcycle_profile.dart';
 import '../../domain/models/navigation_guide.dart';
 import '../../domain/models/ride_telemetry.dart';
 import '../../domain/models/tachometer_zone.dart';
@@ -22,6 +23,7 @@ class InstrumentCluster extends ConsumerWidget {
     final gpsValid = ref.watch(gpsConnectedProvider);
 
     final gear = ref.watch(gearEstimateProvider);
+    final profile = ref.watch(activeMotorcycleProfileProvider);
     final showGear = ref.watch(
       appSettingsProvider.select((settings) => settings.showGearEstimate),
     );
@@ -31,8 +33,10 @@ class InstrumentCluster extends ConsumerWidget {
         rpm: 0,
         speedKmh: 0,
         zone: TachometerZone.normal,
+        maxRpm: profile.tachometerMaxRpm,
+        redlineRpm: profile.redlineRpm,
         showGear: showGear,
-        gearLabel: '—',
+        gearLabel: '--',
         gearHasSignal: false,
         gpsValid: false,
       ),
@@ -40,7 +44,12 @@ class InstrumentCluster extends ConsumerWidget {
     if (!gpsValid) return noSignal;
     return telemetry.when(
       data: (data) {
-        return _LiveTachometer(telemetry: data, gear: gear, showGear: showGear);
+        return _LiveTachometer(
+          telemetry: data,
+          gear: gear,
+          showGear: showGear,
+          profile: profile,
+        );
       },
       loading: () => noSignal,
       error: (error, _) => noSignal,
@@ -53,11 +62,13 @@ class _LiveTachometer extends StatefulWidget {
     required this.telemetry,
     required this.gear,
     required this.showGear,
+    required this.profile,
   });
 
   final RideTelemetry telemetry;
   final GearEstimate gear;
   final bool showGear;
+  final MotorcycleProfile profile;
 
   @override
   State<_LiveTachometer> createState() => _LiveTachometerState();
@@ -66,16 +77,12 @@ class _LiveTachometer extends StatefulWidget {
 class _LiveTachometerState extends State<_LiveTachometer>
     with SingleTickerProviderStateMixin {
   late final AnimationController _controller;
-  late double _fromRpm;
-  late double _toRpm;
   late double _fromSpeed;
   late double _toSpeed;
 
   @override
   void initState() {
     super.initState();
-    _fromRpm = widget.telemetry.rpm.value;
-    _toRpm = widget.telemetry.rpm.value;
     _fromSpeed = widget.telemetry.speed.kmh;
     _toSpeed = widget.telemetry.speed.kmh;
     _controller = AnimationController(
@@ -87,13 +94,10 @@ class _LiveTachometerState extends State<_LiveTachometer>
   @override
   void didUpdateWidget(covariant _LiveTachometer oldWidget) {
     super.didUpdateWidget(oldWidget);
-    final nextRpm = widget.telemetry.rpm.value;
     final nextSpeed = widget.telemetry.speed.kmh;
-    if (nextRpm != _toRpm || nextSpeed != _toSpeed) {
+    if (nextSpeed != _toSpeed) {
       final t = Curves.easeOutCubic.transform(_controller.value);
-      _fromRpm = _lerp(_fromRpm, _toRpm, t);
       _fromSpeed = _lerp(_fromSpeed, _toSpeed, t);
-      _toRpm = nextRpm;
       _toSpeed = nextSpeed;
       _controller
         ..value = 0
@@ -119,12 +123,22 @@ class _LiveTachometerState extends State<_LiveTachometer>
           final t = _controller.isAnimating
               ? Curves.easeOutCubic.transform(_controller.value)
               : 1.0;
-          final rpm = _lerp(_fromRpm, _toRpm, t);
           final speed = _lerp(_fromSpeed, _toSpeed, t);
+          final rpm = TachometerZone.virtualRpmForSpeed(
+            speed,
+            maxRpm: widget.profile.tachometerMaxRpm,
+          );
+          final zone = TachometerZone.forRpm(
+            rpm,
+            maxRpm: widget.profile.tachometerMaxRpm,
+            redlineRpm: widget.profile.redlineRpm,
+          );
           return TftTachometer(
             rpm: rpm,
             speedKmh: speed,
-            zone: TachometerZone.forSpeed(speed),
+            zone: zone,
+            maxRpm: widget.profile.tachometerMaxRpm,
+            redlineRpm: widget.profile.redlineRpm,
             showGear: widget.showGear,
             gearLabel: widget.gear.label,
             gearHasSignal: widget.gear.hasSignal,
@@ -764,6 +778,8 @@ IconData _maneuverIcon(ManeuverType maneuver) {
     ManeuverType.straight => Icons.straight,
     ManeuverType.roundabout => Icons.roundabout_left,
     ManeuverType.uTurn => Icons.u_turn_left,
+    ManeuverType.depart => Icons.navigation,
+    ManeuverType.arrive => Icons.flag,
   };
 }
 
@@ -788,6 +804,7 @@ class CompactTelemetryReadout extends ConsumerWidget {
   @override
   Widget build(BuildContext context, WidgetRef ref) {
     final telemetry = ref.watch(rideTelemetryProvider).asData?.value;
+    final profile = ref.watch(activeMotorcycleProfileProvider);
     if (!ref.watch(gpsConnectedProvider) || telemetry == null) {
       return const Center(
         child: Text(
@@ -801,7 +818,16 @@ class CompactTelemetryReadout extends ConsumerWidget {
       );
     }
 
-    final color = tftZoneColor(telemetry.zone);
+    final displayRpm = TachometerZone.virtualRpmForSpeed(
+      telemetry.speed.kmh,
+      maxRpm: profile.tachometerMaxRpm,
+    );
+    final zone = TachometerZone.forRpm(
+      displayRpm,
+      maxRpm: profile.tachometerMaxRpm,
+      redlineRpm: profile.redlineRpm,
+    );
+    final color = tftZoneColor(zone);
     return LayoutBuilder(
       builder: (context, constraints) {
         final tight = constraints.maxHeight < 100;
@@ -840,7 +866,7 @@ class CompactTelemetryReadout extends ConsumerWidget {
                   Icon(Icons.speed, size: tight ? 14 : 18, color: color),
                   const SizedBox(width: 3),
                   Text(
-                    '${(telemetry.rpm.value / 1000).toStringAsFixed(1)}k',
+                    '${(displayRpm / 1000).toStringAsFixed(1)}k',
                     style: TextStyle(
                       color: color,
                       fontSize: tight ? 15 : 20,
@@ -861,7 +887,7 @@ class CompactTelemetryReadout extends ConsumerWidget {
               ),
             ),
             SizedBox(height: tight ? 4 : 7),
-            _ZoneBar(active: telemetry.zone, tight: tight),
+            _ZoneBar(active: zone, tight: tight),
           ],
         );
       },

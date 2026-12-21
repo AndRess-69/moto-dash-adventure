@@ -87,12 +87,16 @@ void main() {
     );
     expect(
       AndroidDeviceBridge.isAllowedExternalUrl(
-        'https://carto.com/attributions',
+        'https://openfreemap.org/attributions',
       ),
       isTrue,
     );
     expect(
-      AndroidDeviceBridge.isAllowedExternalUrl('http://carto.com/x'),
+      AndroidDeviceBridge.isAllowedExternalUrl('http://openfreemap.org/x'),
+      isFalse,
+    );
+    expect(
+      AndroidDeviceBridge.isAllowedExternalUrl('https://carto.com/x'),
       isFalse,
     );
     expect(

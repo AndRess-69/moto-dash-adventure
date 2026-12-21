@@ -55,6 +55,7 @@ class LiveGpsTelemetryTracker {
   final _controller = StreamController<LiveGpsSnapshot>.broadcast();
 
   Duration? _startedAtElapsed;
+  int _startId = 0;
   GpsPosition? _lastAcceptedPoint;
   double _distanceKm = 0.0;
   double _maxKmh = 0.0;
@@ -76,13 +77,15 @@ class LiveGpsTelemetryTracker {
   LiveGpsSnapshot get currentSnapshot => _buildSnapshot();
 
   Future<void> start() async {
+    final startId = ++_startId;
     _suspended = false;
     _startedAtElapsed ??= _monotonicNow();
     _status = ServiceStatus.connecting;
     _statusMessage = 'Conectando GPS...';
     _emit();
 
-    _gpsSub?.cancel();
+    await _gpsSub?.cancel();
+    _gpsSub = null;
     _gpsSub = _gpsService.positionStream.listen(
       _onPosition,
       onError: (Object error) {
@@ -107,8 +110,11 @@ class LiveGpsTelemetryTracker {
     });
 
     final result = await _gpsService.start();
-    if (_suspended) {
+    if (_suspended || startId != _startId || _controller.isClosed) {
       _emit();
+      return;
+    }
+    if (_status == ServiceStatus.ready && _lastPositionElapsed != null) {
       return;
     }
     _status = result.status;
@@ -124,6 +130,7 @@ class LiveGpsTelemetryTracker {
   /// Invalida la posición actual y corta la entrada de datos al suspender la
   /// app. Las posiciones que lleguen tarde se ignoran hasta reanudar.
   void markInterrupted([String message = 'GPS suspendido']) {
+    _startId++;
     _suspended = true;
     _clockTimer?.cancel();
     _clockTimer = null;
@@ -146,6 +153,7 @@ class LiveGpsTelemetryTracker {
     _maxKmh = 0.0;
     _speedSum = 0.0;
     _samples = 0;
+    _currentKmh = 0.0;
     _lastAcceptedPoint = null;
     _lastAcceptedElapsed = null;
     _trail.clear();

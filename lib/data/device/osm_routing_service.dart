@@ -1,9 +1,14 @@
+import 'dart:async';
 import 'dart:convert';
 
 import 'package:http/http.dart' as http;
 import 'package:latlong2/latlong.dart';
 
 import '../../domain/models/navigation_guide.dart';
+import '../../domain/models/navigation_route.dart';
+import '../../domain/navigation/route_geometry.dart';
+
+export '../../domain/models/navigation_route.dart';
 
 class PlaceSearchResult {
   const PlaceSearchResult({
@@ -17,38 +22,11 @@ class PlaceSearchResult {
   final LatLng location;
 }
 
-class RouteStep {
-  const RouteStep({
-    required this.maneuver,
-    required this.instruction,
-    required this.roadName,
-    required this.location,
-    required this.distanceMeters,
-  });
+class _CachedSearch {
+  const _CachedSearch(this.results, this.createdAt);
 
-  final ManeuverType maneuver;
-  final String instruction;
-  final String roadName;
-  final LatLng location;
-  final double distanceMeters;
-}
-
-class ActiveNavigationRoute {
-  const ActiveNavigationRoute({
-    required this.destination,
-    required this.destinationLabel,
-    required this.polyline,
-    required this.steps,
-    required this.totalDistanceKm,
-    required this.estimatedDuration,
-  });
-
-  final LatLng destination;
-  final String destinationLabel;
-  final List<LatLng> polyline;
-  final List<RouteStep> steps;
-  final double totalDistanceKm;
-  final Duration estimatedDuration;
+  final List<PlaceSearchResult> results;
+  final DateTime createdAt;
 }
 
 /// Servicio de búsqueda de destinos (Nominatim OSM) y cálculo de rutas
@@ -58,9 +36,11 @@ class OsmRoutingService {
 
   final http.Client _client;
   void dispose() => _client.close();
-  static const _distanceCalc = Distance();
   static DateTime? _lastNominatimRequest;
-  static final Map<String, List<PlaceSearchResult>> _searchCache = {};
+  static Future<void> _nominatimQueue = Future<void>.value();
+  static final Map<String, _CachedSearch> _searchCache = {};
+  static const _searchCacheMaxEntries = 100;
+  static const _searchCacheTtl = Duration(hours: 1);
   // Antes de publicar, completar el User-Agent con un canal de contacto mantenido.
   static const _headers = <String, String>{
     'User-Agent': 'MotoDashAdventure/0.1 (Android motorcycle dashboard)',
@@ -70,6 +50,7 @@ class OsmRoutingService {
   /// Limpia el estado estático compartido entre pruebas de búsqueda.
   static void resetSearchStateForTest() {
     _lastNominatimRequest = null;
+    _nominatimQueue = Future<void>.value();
     _searchCache.clear();
   }
 
@@ -82,13 +63,25 @@ class OsmRoutingService {
     final cacheKey =
         '${trimmed.toLowerCase()}|${near?.latitude.toStringAsFixed(2)}|${near?.longitude.toStringAsFixed(2)}';
     final cached = _searchCache[cacheKey];
-    if (cached != null) return cached;
-    final last = _lastNominatimRequest;
-    if (last != null) {
-      final wait = const Duration(seconds: 1) - DateTime.now().difference(last);
-      if (wait > Duration.zero) await Future<void>.delayed(wait);
+    final now = DateTime.now();
+    if (cached != null && now.difference(cached.createdAt) < _searchCacheTtl) {
+      return cached.results;
     }
-    _lastNominatimRequest = DateTime.now();
+    _searchCache.remove(cacheKey);
+
+    final scheduled = _nominatimQueue;
+    final next = scheduled.then((_) async {
+      final last = _lastNominatimRequest;
+      if (last != null) {
+        final wait =
+            const Duration(seconds: 1) - DateTime.now().difference(last);
+        if (wait > Duration.zero) await Future<void>.delayed(wait);
+      }
+      _lastNominatimRequest = DateTime.now();
+    });
+    _nominatimQueue = next.catchError((_) {});
+    await scheduled;
+    await next;
 
     final params = <String, String>{
       'q': trimmed,
@@ -138,8 +131,19 @@ class OsmRoutingService {
         })
         .whereType<PlaceSearchResult>()
         .toList();
-    _searchCache[cacheKey] = List.unmodifiable(parsed);
-    return parsed;
+    final results = List<PlaceSearchResult>.unmodifiable(parsed);
+    _storeSearch(cacheKey, results);
+    return results;
+  }
+
+  static void _storeSearch(String key, List<PlaceSearchResult> results) {
+    if (_searchCache.length >= _searchCacheMaxEntries) {
+      final oldest = _searchCache.entries.reduce(
+        (a, b) => a.value.createdAt.isBefore(b.value.createdAt) ? a : b,
+      );
+      _searchCache.remove(oldest.key);
+    }
+    _searchCache[key] = _CachedSearch(results, DateTime.now());
   }
 
   // El servidor público OSRM usa perfil 'driving'; no representa una ruta
@@ -148,9 +152,18 @@ class OsmRoutingService {
     LatLng origin,
     LatLng destination, {
     required String destinationLabel,
+    String destinationSubtitle = '',
+    List<RouteWaypoint> stops = const [],
   }) async {
-    final path =
-        '/route/v1/driving/${origin.longitude},${origin.latitude};${destination.longitude},${destination.latitude}';
+    final points = <LatLng>[
+      origin,
+      ...stops.map((stop) => stop.location),
+      destination,
+    ];
+    final coordinatesPath = points
+        .map((point) => '${point.longitude},${point.latitude}')
+        .join(';');
+    final path = '/route/v1/driving/$coordinatesPath';
     final uri = Uri.https('router.project-osrm.org', path, {
       'overview': 'full',
       'geometries': 'geojson',
@@ -194,18 +207,31 @@ class OsmRoutingService {
         final modifier = (maneuverMap['modifier'] as String? ?? '')
             .toLowerCase();
         final road = (stepMap['name'] as String? ?? '').trim();
+        final ref = (stepMap['ref'] as String? ?? '').trim();
+        final rawExit = maneuverMap['exit'];
+        final exitNumber = rawExit is num ? rawExit.round() : null;
         final distance = (stepMap['distance'] as num?)?.toDouble() ?? 0.0;
 
         steps.add(
           RouteStep(
             maneuver: _mapManeuver(type, modifier),
-            instruction: _spanishInstruction(type, modifier, road),
-            roadName: road.isNotEmpty ? road : destinationLabel,
+            instruction: _spanishInstruction(
+              type: type,
+              modifier: modifier,
+              road: road,
+              ref: ref,
+              exitNumber: exitNumber,
+            ),
+            roadName: road.isNotEmpty ? road : ref,
             location: LatLng(
               (loc[1] as num).toDouble(),
               (loc[0] as num).toDouble(),
             ),
             distanceMeters: distance,
+            type: type,
+            modifier: modifier,
+            exitNumber: exitNumber,
+            ref: ref,
           ),
         );
       }
@@ -217,68 +243,40 @@ class OsmRoutingService {
     return ActiveNavigationRoute(
       destination: destination,
       destinationLabel: destinationLabel,
+      destinationSubtitle: destinationSubtitle,
       polyline: polyline,
       steps: steps,
+      stops: List.unmodifiable(stops),
       totalDistanceKm: totalMeters / 1000.0,
       estimatedDuration: Duration(seconds: durationSec),
     );
   }
 
-  /// Calcula la próxima maniobra y distancia restante según la posición actual.
+  /// Calcula la próxima maniobra y distancia restante sobre la polilínea real.
   static NavigationGuide guideForPosition(
     ActiveNavigationRoute route,
     LatLng currentPosition,
   ) {
-    final remainingKm =
-        _distanceCalc.as(LengthUnit.Meter, currentPosition, route.destination) /
-        1000.0;
-
-    if (route.steps.isEmpty) {
-      return NavigationGuide(
-        instruction: 'Rumbo a ${route.destinationLabel}',
-        roadName: route.destinationLabel,
-        distanceToManeuverM: remainingKm * 1000,
-        remainingKm: remainingKm,
-        maneuver: ManeuverType.straight,
-      );
-    }
-
-    // Buscar el paso más cercano por delante (saltando el punto de salida si ya avanzamos).
-    var bestIndex = 0;
-    var bestDist = double.infinity;
-    for (var i = 0; i < route.steps.length; i++) {
-      final d = _distanceCalc.as(
-        LengthUnit.Meter,
-        currentPosition,
-        route.steps[i].location,
-      );
-      if (d < bestDist) {
-        bestDist = d;
-        bestIndex = i;
-      }
-    }
-
-    final nextIndex = (bestIndex + 1 < route.steps.length)
-        ? bestIndex + 1
-        : bestIndex;
-    final step = route.steps[nextIndex];
-    final distToStep = _distanceCalc.as(
-      LengthUnit.Meter,
-      currentPosition,
-      step.location,
-    );
-
+    final progress = RouteGeometry.progress(route, currentPosition);
     return NavigationGuide(
-      instruction: step.instruction,
-      roadName: step.roadName,
-      distanceToManeuverM: distToStep,
-      remainingKm: remainingKm,
-      maneuver: step.maneuver,
+      instruction: progress.nextInstruction,
+      roadName: progress.nextRoadName.isEmpty
+          ? route.destinationLabel
+          : progress.nextRoadName,
+      distanceToManeuverM: progress.distanceToNextStepM,
+      remainingKm: progress.remainingKm,
+      maneuver: progress.nextManeuver,
     );
   }
 
   static ManeuverType _mapManeuver(String type, String modifier) {
-    if (type == 'roundabout' || type == 'rotary') {
+    if (type == 'arrive') return ManeuverType.arrive;
+    if (type == 'depart') return ManeuverType.depart;
+    if (type == 'roundabout' ||
+        type == 'rotary' ||
+        type == 'roundabout turn' ||
+        type.startsWith('exit roundabout') ||
+        type.startsWith('exit rotary')) {
       return ManeuverType.roundabout;
     }
     if (modifier.contains('uturn')) return ManeuverType.uTurn;
@@ -287,19 +285,87 @@ class OsmRoutingService {
     return ManeuverType.straight;
   }
 
-  static String _spanishInstruction(String type, String modifier, String road) {
+  static String _spanishInstruction({
+    required String type,
+    required String modifier,
+    required String road,
+    required String ref,
+    required int? exitNumber,
+  }) {
+    final roadText = road.isNotEmpty ? road : ref;
+    String withRoad(String sentence) =>
+        roadText.isEmpty ? sentence : '$sentence por $roadText';
+    String towardRoad(String sentence) =>
+        roadText.isEmpty ? sentence : '$sentence hacia $roadText';
+
     if (type == 'arrive') return 'Has llegado a tu destino';
     if (type == 'depart') {
-      return road.isNotEmpty ? 'Sal por $road' : 'Inicia el recorrido';
+      return roadText.isEmpty
+          ? 'Inicia el recorrido'
+          : 'Inicia el recorrido por $roadText';
     }
-    if (type == 'roundabout' || type == 'rotary') {
-      return 'Toma la rotonda';
+    if (type == 'roundabout turn' || type == 'roundabout' || type == 'rotary') {
+      final base = exitNumber == null
+          ? 'Toma la rotonda'
+          : 'Toma la salida $exitNumber de la rotonda';
+      return towardRoad(base);
+    }
+    if (type.startsWith('exit roundabout') || type.startsWith('exit rotary')) {
+      return towardRoad('Sal de la rotonda');
+    }
+    if (type == 'merge') {
+      final base = modifier.contains('left')
+          ? 'Incorpórate por la izquierda'
+          : modifier.contains('right')
+          ? 'Incorpórate por la derecha'
+          : 'Incorpórate';
+      return roadText.isEmpty ? base : '$base a $roadText';
+    }
+    if (type == 'on ramp') {
+      return roadText.isEmpty
+          ? 'Toma la incorporación'
+          : 'Toma la incorporación hacia $roadText';
+    }
+    if (type == 'off ramp') {
+      return roadText.isEmpty
+          ? 'Toma la salida'
+          : 'Toma la salida hacia $roadText';
+    }
+    if (type == 'fork') {
+      if (modifier.contains('slight left') || modifier == 'left') {
+        return withRoad('Mantente a la izquierda');
+      }
+      if (modifier.contains('slight right') || modifier == 'right') {
+        return withRoad('Mantente a la derecha');
+      }
+      return roadText.isEmpty
+          ? 'Mantente en el centro'
+          : 'Mantente en el centro hacia $roadText';
+    }
+    if (type == 'use lane') {
+      return roadText.isEmpty
+          ? 'Mantente en el carril'
+          : 'Mantente en el carril hacia $roadText';
     }
     if (modifier.contains('uturn')) return 'Gira en U';
-    if (modifier == 'slight left') return 'Mantente a la izquierda';
-    if (modifier == 'slight right') return 'Mantente a la derecha';
-    if (modifier.contains('left')) return 'Gira a la izquierda';
-    if (modifier.contains('right')) return 'Gira a la derecha';
-    return 'Continúa recto';
+    if (modifier.contains('sharp left')) return 'Gira cerrado a la izquierda';
+    if (modifier.contains('sharp right')) return 'Gira cerrado a la derecha';
+    if (modifier.contains('slight left')) {
+      return withRoad('Mantente a la izquierda');
+    }
+    if (modifier.contains('slight right')) {
+      return withRoad('Mantente a la derecha');
+    }
+    if (modifier.contains('left')) return withRoad('Gira a la izquierda');
+    if (modifier.contains('right')) return withRoad('Gira a la derecha');
+    if (modifier == 'straight') {
+      return roadText.isEmpty
+          ? 'Continúa recto'
+          : 'Continúa recto por $roadText';
+    }
+    if (type == 'continue' || type == 'new name' || type == 'notification') {
+      return withRoad('Continúa');
+    }
+    return withRoad('Continúa recto');
   }
 }

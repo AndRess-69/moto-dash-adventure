@@ -10,7 +10,7 @@ import 'package:moto_dash_adventure/domain/models/tachometer_zone.dart';
 import 'package:moto_dash_adventure/domain/models/vehicle_speed.dart';
 import 'package:moto_dash_adventure/presentation/providers/dashboard_providers.dart';
 import 'package:moto_dash_adventure/presentation/screens/dashboard_screen.dart';
-import 'package:moto_dash_adventure/presentation/widgets/tft_tachometer.dart';
+import 'package:moto_dash_adventure/features/dash_v2/widgets/dash_tachometer.dart';
 
 const _telemetry = RideTelemetry(
   speed: VehicleSpeed(value: 48),
@@ -22,7 +22,7 @@ const _telemetry = RideTelemetry(
   elapsed: Duration.zero,
 );
 
-Widget _app() => ProviderScope(
+Widget _app({DateTime? now}) => ProviderScope(
   overrides: [
     rideTelemetryProvider.overrideWith((ref) => Stream.value(_telemetry)),
     gpsConnectedProvider.overrideWithValue(true),
@@ -34,7 +34,7 @@ Widget _app() => ProviderScope(
       ),
     ),
     clockProvider.overrideWith(
-      (ref) => Stream.value(DateTime(2026, 12, 5, 20, 35)),
+      (ref) => Stream.value(now ?? DateTime(2026, 12, 5, 20, 35)),
     ),
     batteryLevelProvider.overrideWith((ref) => Stream<int?>.value(80)),
   ],
@@ -52,7 +52,7 @@ void main() {
       await tester.pumpWidget(_app());
       await tester.pump();
       await tester.pump(const Duration(milliseconds: 400));
-      expect(find.byType(TftTachometer), findsOneWidget);
+      expect(find.byType(DashTachometer), findsOneWidget);
       expect(find.byKey(const Key('dash-speed-value')), findsOneWidget);
       expect(
         tester.widget<Text>(find.byKey(const Key('dash-speed-value'))).data,
@@ -60,10 +60,36 @@ void main() {
       );
       expect(find.text('DASH'), findsWidgets);
       expect(tester.takeException(), isNull);
-      final rect = tester.getRect(find.byType(TftTachometer));
+      final rect = tester.getRect(find.byType(DashTachometer));
       expect(rect.left, greaterThanOrEqualTo(0));
       expect(rect.right, lessThanOrEqualTo(960));
       expect(rect.bottom, lessThanOrEqualTo(height));
     });
+  }
+
+  for (final size in const [
+    Size(1600, 720),
+    Size(2340, 1080),
+    Size(2388, 1080),
+  ]) {
+    for (final (label, hour) in const [('día', 12), ('noche', 22)]) {
+      testWidgets(
+        'DASH ${size.width.toInt()}x${size.height.toInt()} en $label sin desbordes',
+        (tester) async {
+          SharedPreferences.setMockInitialValues({});
+          await tester.binding.setSurfaceSize(size);
+          addTearDown(() => tester.binding.setSurfaceSize(null));
+          await tester.pumpWidget(_app(now: DateTime(2026, 12, 5, hour)));
+          await tester.pump();
+          await tester.pump(const Duration(milliseconds: 400));
+          expect(find.byType(DashTachometer), findsOneWidget);
+          expect(find.text('DASH'), findsWidgets);
+          expect(tester.takeException(), isNull);
+          final rect = tester.getRect(find.byType(DashboardScreen));
+          expect(rect.width, size.width);
+          expect(rect.height, size.height);
+        },
+      );
+    }
   }
 }

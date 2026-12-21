@@ -123,6 +123,11 @@ class MediaPlayerController extends StateNotifier<MediaPlayerState> {
     }
   }
 
+  Future<void> pause() async {
+    await _service.pause();
+    state = state.copyWith(playing: false);
+  }
+
   Future<void> next() async {
     await _service.next();
     if (_service is! AndroidMediaService) return;

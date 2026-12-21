@@ -36,8 +36,9 @@ validación que todavía requiere un dispositivo Android físico.
   - `openApp`
 - En Dart, `AndroidNotificationService` implementa `NotificationService` y la UI
   no depende de Kotlin.
-- En Web y escritorio se usa el mock DEMO. La UI muestra un estado honesto y un
-  acceso directo para conceder el permiso en Android.
+- En Web y escritorio se muestra el estado no disponible, sin notificaciones
+  simuladas. La UI muestra un estado honesto y un acceso directo para conceder el
+  permiso en Android.
 
 ### Acciones y límites
 

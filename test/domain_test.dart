@@ -26,6 +26,29 @@ void main() {
         closeTo(50 / 99 * TachometerZone.maxVirtualRpm, 0.001),
       );
     });
+
+    test('clasifica zonas con escala y línea roja del perfil', () {
+      expect(
+        TachometerZone.forRpm(0, maxRpm: 10000, redlineRpm: 8500),
+        TachometerZone.normal,
+      );
+      expect(
+        TachometerZone.forRpm(7500, maxRpm: 10000, redlineRpm: 8500),
+        TachometerZone.high,
+      );
+      expect(
+        TachometerZone.forRpm(8500, maxRpm: 10000, redlineRpm: 8500),
+        TachometerZone.red,
+      );
+      expect(
+        TachometerZone.forRpm(10000, maxRpm: 10000, redlineRpm: 8500),
+        TachometerZone.limit,
+      );
+      expect(
+        TachometerZone.virtualRpmForSpeed(50, maxRpm: 10000),
+        closeTo(50 / 99 * 10000, 0.001),
+      );
+    });
   });
 
   group('GearEstimator', () {
@@ -49,6 +72,19 @@ void main() {
       expect(estimate(50.1).gear, EstimatedGear.fourth);
       expect(estimate(70).gear, EstimatedGear.fourth);
       expect(estimate(70.1).gear, EstimatedGear.fifth);
+      expect(estimate(95).gear, EstimatedGear.fifth);
+      expect(estimate(95.1).gear, EstimatedGear.sixth);
+    });
+
+    test('respeta límites personalizados del perfil', () {
+      final estimator = GearEstimator(
+        boundariesKmh: const [2, 10, 20, 30, 40, 50],
+        hysteresisKmh: 0,
+      );
+      expect(estimate(2, estimator: estimator).gear, EstimatedGear.neutral);
+      expect(estimate(2.1, estimator: estimator).gear, EstimatedGear.first);
+      expect(estimate(40.1, estimator: estimator).gear, EstimatedGear.fifth);
+      expect(estimate(50.1, estimator: estimator).gear, EstimatedGear.sixth);
     });
 
     test('aplica histéresis al subir y bajar de marcha', () {

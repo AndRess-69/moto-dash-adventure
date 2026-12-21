@@ -9,7 +9,9 @@ import 'presentation/screens/dashboard_screen.dart';
 
 void main() {
   WidgetsFlutterBinding.ensureInitialized();
-  unawaited(const FlutterOrientationService().lockLandscape());
+  unawaited(
+    const FlutterOrientationService().lockLandscape().catchError((_) {}),
+  );
   runApp(const ProviderScope(child: MotoDashAdventureApp()));
 }
 

@@ -26,6 +26,8 @@ class _FakeRouteService extends OsmRoutingService {
     LatLng origin,
     LatLng destination, {
     required String destinationLabel,
+    String destinationSubtitle = '',
+    List<RouteWaypoint> stops = const [],
   }) async {
     calls++;
     return route;

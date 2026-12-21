@@ -19,6 +19,8 @@ class TftTachometer extends StatelessWidget {
     required this.rpm,
     required this.speedKmh,
     required this.zone,
+    this.maxRpm = TachometerZone.maxVirtualRpm,
+    this.redlineRpm = TachometerZone.defaultRedlineRpm,
     this.showGear = false,
     this.gearLabel = '--',
     this.gearHasSignal = false,
@@ -28,6 +30,8 @@ class TftTachometer extends StatelessWidget {
   final double rpm;
   final double speedKmh;
   final TachometerZone zone;
+  final double maxRpm;
+  final double redlineRpm;
   final bool showGear;
   final String gearLabel;
   final bool gearHasSignal;
@@ -59,6 +63,8 @@ class TftTachometer extends StatelessWidget {
                     geometry: geometry,
                     rpm: rpm,
                     zone: zone,
+                    maxRpm: maxRpm,
+                    redlineRpm: redlineRpm,
                   ),
                 ),
               ),
@@ -579,30 +585,34 @@ class _TftTachometerPainter extends CustomPainter {
     required this.geometry,
     required this.rpm,
     required this.zone,
+    required this.maxRpm,
+    required this.redlineRpm,
   });
 
   final _TachometerGeometry geometry;
   final double rpm;
   final TachometerZone zone;
+  final double maxRpm;
+  final double redlineRpm;
 
   static const _startAngle = math.pi;
   static const _sweepAngle = math.pi;
-  static const _maxRpm = TachometerZone.maxVirtualRpm;
 
   @override
   void paint(Canvas canvas, Size size) {
     final radius = math.min(geometry.radiusX, geometry.radiusY);
-    if (radius <= 0) return;
-    final ratio = (rpm / _maxRpm).clamp(0.0, 1.0);
+    if (radius <= 0 || maxRpm <= 0) return;
+    final ratio = (rpm / maxRpm).clamp(0.0, 1.0);
     final labelSize = (radius * 0.105).clamp(9.0, 25.0);
+    final redlineRatio = (redlineRpm / maxRpm).clamp(0.0, 1.0);
 
-    _paintRing(canvas, ratio);
+    _paintRing(canvas, ratio, redlineRatio);
     _paintScale(canvas, labelSize);
     _paintTopCaption(canvas);
     _paintNeedle(canvas, ratio);
   }
 
-  void _paintRing(Canvas canvas, double ratio) {
+  void _paintRing(Canvas canvas, double ratio, double redlineRatio) {
     const segments = 64;
     final segmentSweep = _sweepAngle / segments;
     final gap = segmentSweep * 0.30;
@@ -623,7 +633,9 @@ class _TftTachometerPainter extends CustomPainter {
         ..style = PaintingStyle.stroke
         ..strokeWidth = strokeWidth
         ..strokeCap = StrokeCap.butt
-        ..color = lit ? _ringColor(midRatio) : const Color(0xFF1A2026);
+        ..color = lit
+            ? _ringColor(midRatio, redlineRatio)
+            : const Color(0xFF1A2026);
       canvas.drawArc(
         rect,
         _startAngle + _sweepAngle * startRatio,
@@ -634,25 +646,27 @@ class _TftTachometerPainter extends CustomPainter {
     }
   }
 
-  Color _ringColor(double ratio) {
-    if (ratio <= 0.40) {
+  Color _ringColor(double ratio, double redlineRatio) {
+    final warmStart = redlineRatio * 0.70;
+    final hotStart = redlineRatio;
+    if (ratio <= warmStart) {
       return Color.lerp(
         AdventureColors.cyan,
         AdventureColors.amberYellow,
-        (ratio / 0.40).clamp(0.0, 1.0),
+        (ratio / warmStart).clamp(0.0, 1.0),
       )!;
     }
-    if (ratio <= 0.70) {
+    if (ratio <= hotStart) {
       return Color.lerp(
         AdventureColors.amberYellow,
         AdventureColors.orangeHot,
-        ((ratio - 0.40) / 0.30).clamp(0.0, 1.0),
+        ((ratio - warmStart) / (hotStart - warmStart)).clamp(0.0, 1.0),
       )!;
     }
     return Color.lerp(
       AdventureColors.orangeHot,
       AdventureColors.red,
-      ((ratio - 0.70) / 0.30).clamp(0.0, 1.0),
+      ((ratio - hotStart) / (1 - hotStart)).clamp(0.0, 1.0),
     )!;
   }
 
@@ -661,9 +675,10 @@ class _TftTachometerPainter extends CustomPainter {
     final radiusX = geometry.radiusX;
     final radiusY = geometry.radiusY;
     final tickPaint = Paint()..strokeCap = StrokeCap.round;
+    final divisions = (maxRpm / 1000).round().clamp(4, 20);
 
-    for (var i = 0; i <= 12; i++) {
-      final angle = _startAngle + _sweepAngle * (i / 12);
+    for (var i = 0; i <= divisions; i++) {
+      final angle = _startAngle + _sweepAngle * (i / divisions);
       final major = i.isEven;
       final outer = major ? 0.985 : 0.955;
       final inner = major ? 0.915 : 0.935;
@@ -781,6 +796,8 @@ class _TftTachometerPainter extends CustomPainter {
   bool shouldRepaint(_TftTachometerPainter oldDelegate) {
     return oldDelegate.rpm != rpm ||
         oldDelegate.zone != zone ||
+        oldDelegate.maxRpm != maxRpm ||
+        oldDelegate.redlineRpm != redlineRpm ||
         oldDelegate.geometry.size != geometry.size;
   }
 }

@@ -1,7 +1,6 @@
 import 'dart:async';
 import 'dart:math' as math;
 
-import 'package:flutter_map/flutter_map.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:latlong2/latlong.dart';
 import '../../core/policies/gps_policies.dart';
@@ -11,7 +10,9 @@ import '../../data/device/osm_routing_service.dart';
 import '../../domain/models/gear_estimate.dart';
 import '../../domain/models/navigation_guide.dart';
 import '../../domain/models/ride_telemetry.dart';
+import '../../domain/models/route_progress.dart';
 import '../../domain/models/service_state.dart';
+import '../../domain/navigation/route_geometry.dart';
 import 'service_providers.dart';
 import 'settings_providers.dart';
 
@@ -113,7 +114,12 @@ class ActiveRouteController extends StateNotifier<ActiveRouteState> {
   DateTime? _offRouteSince;
   DateTime? _lastRecalculationAt;
 
-  Future<void> setDestination(LatLng destination, String label) async {
+  Future<void> setDestination(
+    LatLng destination,
+    String label, {
+    String subtitle = '',
+    List<RouteWaypoint> stops = const [],
+  }) async {
     final snapshot = _ref.read(liveGpsSnapshotProvider).asData?.value;
     final origin = _validOrigin(snapshot);
     if (origin == null) {
@@ -129,6 +135,8 @@ class ActiveRouteController extends StateNotifier<ActiveRouteState> {
         origin,
         destination,
         destinationLabel: label,
+        destinationSubtitle: subtitle,
+        stops: stops,
       );
       if (!mounted || requestId != _requestId) return;
       _offRouteSince = null;
@@ -202,6 +210,8 @@ class ActiveRouteController extends StateNotifier<ActiveRouteState> {
         origin,
         previousRoute.destination,
         destinationLabel: previousRoute.destinationLabel,
+        destinationSubtitle: previousRoute.destinationSubtitle,
+        stops: previousRoute.stops,
       );
       if (!mounted || requestId != _requestId) return;
       _offRouteSince = null;
@@ -307,14 +317,20 @@ final activeRouteProvider =
       });
       return controller;
     });
-final navigationGuideProvider = Provider<NavigationGuide>((ref) {
+final routeProgressProvider = Provider<RouteProgress?>((ref) {
   final route = ref.watch(activeRouteProvider).route;
   final position = ref
       .watch(liveGpsSnapshotProvider)
       .asData
       ?.value
       .currentLatLng;
-  if (route == null || position == null) {
+  if (route == null || position == null) return null;
+  return RouteGeometry.progress(route, position);
+});
+final navigationGuideProvider = Provider<NavigationGuide>((ref) {
+  final route = ref.watch(activeRouteProvider).route;
+  final progress = ref.watch(routeProgressProvider);
+  if (route == null || progress == null) {
     return const NavigationGuide(
       instruction: 'Sin ruta activa',
       roadName: '',
@@ -323,15 +339,14 @@ final navigationGuideProvider = Provider<NavigationGuide>((ref) {
       maneuver: ManeuverType.straight,
     );
   }
-  return OsmRoutingService.guideForPosition(route, position);
-});
-typedef MapTileProviderFactory = TileProvider Function();
-
-final mapTileProviderFactoryProvider = Provider<MapTileProviderFactory>((ref) {
-  return () => NetworkTileProvider(
-    headers: <String, String>{
-      'User-Agent': 'MotoDashAdventure/0.1 (Android motorcycle dashboard)',
-    },
+  return NavigationGuide(
+    instruction: progress.nextInstruction,
+    roadName: progress.nextRoadName.isEmpty
+        ? route.destinationLabel
+        : progress.nextRoadName,
+    distanceToManeuverM: progress.distanceToNextStepM,
+    remainingKm: progress.remainingKm,
+    maneuver: progress.nextManeuver,
   );
 });
 // Centro neutro de vista mundial cuando todavía no hay GPS. No representa ni
@@ -353,9 +368,13 @@ final gpsConnectedProvider = Provider<bool>((ref) {
 final bluetoothConnectedProvider = Provider<bool>(
   (ref) => ref.watch(bluetoothSnapshotProvider)?.audioConnected ?? false,
 );
-final gearEstimatorProvider = Provider<GearEstimator>(
-  (ref) => GearEstimator(hysteresisKmh: GpsPolicies.gearHysteresisKmh),
-);
+final gearEstimatorProvider = Provider<GearEstimator>((ref) {
+  final profile = ref.watch(activeMotorcycleProfileProvider);
+  return GearEstimator(
+    boundariesKmh: profile.gearBoundariesKmh,
+    hysteresisKmh: GpsPolicies.gearHysteresisKmh,
+  );
+});
 final gearEstimateProvider = Provider<GearEstimate>((ref) {
   final enabled = ref.watch(
     appSettingsProvider.select((s) => s.showGearEstimate),
@@ -398,8 +417,12 @@ final batteryLevelProvider = StreamProvider<int?>((ref) {
   Timer? timer;
 
   Future<void> poll() async {
-    final level = await reader();
-    if (!controller.isClosed) controller.add(level);
+    try {
+      final level = await reader();
+      if (!controller.isClosed) controller.add(level);
+    } on Object catch (error) {
+      if (!controller.isClosed) controller.addError(error);
+    }
   }
 
   unawaited(poll());
@@ -422,8 +445,12 @@ class NotificationSafetyState {
 
 class NotificationSafetyController
     extends StateNotifier<NotificationSafetyState> {
-  NotificationSafetyController(Stream<LiveGpsSnapshot> source)
-    : super(const NotificationSafetyState()) {
+  NotificationSafetyController(
+    Stream<LiveGpsSnapshot> source, {
+    LiveGpsSnapshot? initialSnapshot,
+  }) : super(const NotificationSafetyState()) {
+    final initial = initialSnapshot;
+    if (initial != null) _evaluate(initial);
     _subscription = source.listen(
       _evaluate,
       onError: (_) => _lock('Error GPS'),
@@ -525,5 +552,8 @@ final notificationSafetyProvider =
       NotificationSafetyState
     >((ref) {
       final tracker = ref.watch(liveGpsTrackerProvider);
-      return NotificationSafetyController(tracker.stream);
+      return NotificationSafetyController(
+        tracker.stream,
+        initialSnapshot: tracker.currentSnapshot,
+      );
     });

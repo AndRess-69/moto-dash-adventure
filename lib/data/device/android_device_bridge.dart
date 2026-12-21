@@ -37,7 +37,7 @@ class AndroidDeviceBridge {
 
   static const _allowedExternalHosts = <String>{
     'openstreetmap.org',
-    'carto.com',
+    'openfreemap.org',
   };
 
   /// Solo permite enlaces HTTPS de atribución de mapas. Evita abrir esquemas
@@ -61,6 +61,30 @@ class AndroidDeviceBridge {
     try {
       return await _channel.invokeMethod<bool>('openExternalUrl', {
             'url': url,
+          }) ??
+          false;
+    } on MissingPluginException {
+      return false;
+    } on PlatformException {
+      return false;
+    }
+  }
+
+  static Future<bool> openWazeNavigation(
+    double latitude,
+    double longitude,
+  ) async {
+    if (!_isAndroid ||
+        !latitude.isFinite ||
+        !longitude.isFinite ||
+        latitude.abs() > 90 ||
+        longitude.abs() > 180) {
+      return false;
+    }
+    try {
+      return await _channel.invokeMethod<bool>('openWazeNavigation', {
+            'latitude': latitude,
+            'longitude': longitude,
           }) ??
           false;
     } on MissingPluginException {

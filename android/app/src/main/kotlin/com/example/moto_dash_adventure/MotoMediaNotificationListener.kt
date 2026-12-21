@@ -32,6 +32,7 @@ class MotoMediaNotificationListener : NotificationListenerService() {
         if (instance === this) {
             instance = null
             cachedNotifications = emptyList()
+            whatsappPending = emptyList()
             notifyNotificationsChanged()
         }
         super.onListenerDisconnected()
@@ -41,6 +42,7 @@ class MotoMediaNotificationListener : NotificationListenerService() {
         if (instance === this) {
             instance = null
             cachedNotifications = emptyList()
+            whatsappPending = emptyList()
             notifyNotificationsChanged()
         }
         super.onDestroy()
@@ -50,6 +52,7 @@ class MotoMediaNotificationListener : NotificationListenerService() {
         refreshSnapshot()
         notifyNotificationsChanged()
         extractMediaFromSbn(sbn)
+        extractWhatsappFromSbn(sbn)
         onSessionSignal?.invoke()
     }
 
@@ -59,6 +62,7 @@ class MotoMediaNotificationListener : NotificationListenerService() {
         ) {
             clearLastMedia()
         }
+        removeWhatsappFromSbn(sbn)
         refreshSnapshot()
         notifyNotificationsChanged()
         onSessionSignal?.invoke()
@@ -215,6 +219,51 @@ class MotoMediaNotificationListener : NotificationListenerService() {
         return false
     }
 
+    private fun extractWhatsappFromSbn(sbn: StatusBarNotification?) {
+        if (!whatsappIntegrationEnabled) return
+        val notification = sbn?.notification ?: return
+        if (sbn.packageName != WHATSAPP_PACKAGE) return
+        if (notification.flags and Notification.FLAG_GROUP_SUMMARY != 0) return
+        val extras = notification.extras ?: Bundle.EMPTY
+        val sender = firstNonBlankValue(
+            extras.getCharSequence(Notification.EXTRA_CONVERSATION_TITLE)?.toString(),
+            extras.getCharSequence(Notification.EXTRA_TITLE_BIG)?.toString(),
+            extras.getCharSequence(Notification.EXTRA_TITLE)?.toString(),
+        )
+        val content = firstNonBlankValue(
+            extras.getCharSequence(Notification.EXTRA_BIG_TEXT)?.toString(),
+            extras.getCharSequence(Notification.EXTRA_TEXT)?.toString(),
+            extras.getCharSequenceArray(Notification.EXTRA_TEXT_LINES)
+                ?.joinToString(" · ") { it.toString() },
+        )
+        if (sender.isNullOrBlank() && content.isNullOrBlank()) return
+        val message = mapOf(
+            "id" to sbn.key,
+            "sender" to (sender ?: "WhatsApp"),
+            "content" to content,
+            "contentAvailable" to (content != null),
+            "postTime" to sbn.postTime,
+        )
+        whatsappPending = (
+            listOf(message) + whatsappPending.filterNot { it["id"] == sbn.key }
+        ).take(MAX_WHATSAPP_MESSAGES)
+    }
+
+    private fun removeWhatsappFromSbn(sbn: StatusBarNotification?) {
+        val key = sbn?.key ?: return
+        whatsappPending = whatsappPending.filterNot { it["id"] == key }
+    }
+
+    private fun scanWhatsappActiveNotifications() {
+        try {
+            val active = activeNotifications ?: return
+            for (sbn in active) {
+                extractWhatsappFromSbn(sbn)
+            }
+        } catch (_: Exception) {
+        }
+    }
+
     private fun resolveLabel(pkg: String): String {
         return try {
             val info = packageManager.getApplicationInfo(pkg, 0)
@@ -230,12 +279,20 @@ class MotoMediaNotificationListener : NotificationListenerService() {
 
     companion object {
         private const val MAX_NOTIFICATIONS = 30
+        private const val WHATSAPP_PACKAGE = "com.whatsapp"
+        private const val MAX_WHATSAPP_MESSAGES = 8
 
         @Volatile
         private var instance: MotoMediaNotificationListener? = null
 
         @Volatile
         private var cachedNotifications: List<Map<String, Any?>> = emptyList()
+
+        @Volatile
+        private var whatsappIntegrationEnabled = false
+
+        @Volatile
+        private var whatsappPending: List<Map<String, Any?>> = emptyList()
 
         @Volatile
         var onSessionSignal: (() -> Unit)? = null
@@ -254,6 +311,35 @@ class MotoMediaNotificationListener : NotificationListenerService() {
 
         @Volatile
         var lastMediaAppLabel: String? = null
+
+        fun setWhatsappIntegration(enabled: Boolean) {
+            whatsappIntegrationEnabled = enabled
+            if (enabled) {
+                instance?.scanWhatsappActiveNotifications()
+            } else {
+                whatsappPending = emptyList()
+            }
+        }
+
+        fun getWhatsappMessages(): List<Map<String, Any?>> {
+            if (!whatsappIntegrationEnabled) return emptyList()
+            instance?.scanWhatsappActiveNotifications()
+            return whatsappPending
+        }
+
+        fun removeWhatsappMessage(id: String): Boolean {
+            val before = whatsappPending.size
+            whatsappPending = whatsappPending.filterNot { it["id"] == id }
+            return whatsappPending.size != before
+        }
+
+        fun clearWhatsappMessages() {
+            whatsappPending = emptyList()
+        }
+
+        private fun firstNonBlankValue(vararg values: String?): String? {
+            return values.firstOrNull { !it.isNullOrBlank() }?.trim()
+        }
 
         fun currentSnapshot(): List<Map<String, Any?>> {
             instance?.refreshSnapshot()

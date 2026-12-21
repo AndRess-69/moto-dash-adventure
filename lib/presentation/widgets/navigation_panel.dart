@@ -1,17 +1,21 @@
 import 'dart:async';
+import 'dart:math' as math;
 
+import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
-import 'package:flutter_map/flutter_map.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:latlong2/latlong.dart';
 
 import '../../core/theme/adventure_colors.dart';
 import '../../data/device/android_device_bridge.dart';
+import '../../data/device/voice_guidance_service.dart';
 import '../../domain/models/navigation_guide.dart';
 import '../../domain/models/service_state.dart';
 import '../providers/dashboard_providers.dart';
+import '../providers/heading_providers.dart';
 import '../providers/settings_providers.dart';
 import 'adventure_panel.dart';
+import 'map/navigation_map.dart';
 
 class NavigationPanel extends ConsumerStatefulWidget {
   const NavigationPanel({
@@ -28,66 +32,206 @@ class NavigationPanel extends ConsumerStatefulWidget {
 }
 
 class _NavigationPanelState extends ConsumerState<NavigationPanel> {
-  final MapController _mapController = MapController();
+  final NavigationMapHandle _mapHandle = NavigationMapHandle();
+  final ValueNotifier<double> _mapBearing = ValueNotifier(0);
   bool _followGps = true;
   bool _mapReady = false;
-  bool _tileError = false;
-  bool _tileRecoveryPending = false;
-  int _tileRetry = 0;
-  int _consecutiveTileErrors = 0;
-  late TileProvider _tileProvider;
+  bool _mapError = false;
+  bool _hasCenteredOnFirstFix = false;
+  bool _userInteracted = false;
+  int _mapRetry = 0;
+  int _resetNorthToken = 0;
+  String? _spokenInstruction;
+  int _spokenBand = -1;
 
   @override
   void initState() {
     super.initState();
     _followGps = ref.read(appSettingsProvider).followGps;
-    _tileProvider = _newTileProvider();
   }
 
-  TileProvider _newTileProvider() => ref.read(mapTileProviderFactoryProvider)();
-
-  void _registerTileDisplayed(TileImage tile) {
-    if (tile.loadError || !tile.readyToDisplay) return;
-    if (!_tileError && _consecutiveTileErrors == 0) return;
-    if (_tileRecoveryPending) return;
-    _tileRecoveryPending = true;
-    final errorsAtSchedule = _consecutiveTileErrors;
-    WidgetsBinding.instance.addPostFrameCallback((_) {
-      _tileRecoveryPending = false;
-      if (!mounted || _consecutiveTileErrors != errorsAtSchedule) return;
-      if (!_tileError && _consecutiveTileErrors == 0) return;
-      setState(() {
-        _tileError = false;
-        _consecutiveTileErrors = 0;
-      });
-    });
+  @override
+  void dispose() {
+    _mapBearing.dispose();
+    super.dispose();
   }
 
-  void _centerOn(LatLng target, {double? zoom}) {
+  Future<void> _centerOn(
+    LatLng target, {
+    double? zoom,
+    double bearing = 0,
+    double tilt = 0,
+  }) async {
     if (!_mapReady) return;
-    _mapController.move(target, zoom ?? _mapController.camera.zoom);
+    await _mapHandle.centerOn(target, zoom: zoom, bearing: bearing, tilt: tilt);
   }
 
-  void _adjustZoom(double delta) {
+  Future<void> _adjustZoom(double delta) async {
     if (!_mapReady) return;
-    final nextZoom = (_mapController.camera.zoom + delta).clamp(3.0, 18.0);
-    _mapController.move(_mapController.camera.center, nextZoom);
+    _userInteracted = true;
+    final navigating = ref.read(activeRouteProvider).route != null;
+    if (navigating && _followGps) {
+      setState(() => _followGps = false);
+      await ref.read(appSettingsProvider.notifier).setFollowGps(false);
+      if (!mounted) return;
+    }
+    await _mapHandle.zoomBy(delta);
+  }
+
+  double _freeLocationZoom(double initialZoom) {
+    return (initialZoom + 1.5).clamp(16.0, 17.0).toDouble();
   }
 
   Future<void> _setCustomDestination(LatLng target, String label) async {
     await ref.read(activeRouteProvider.notifier).setDestination(target, label);
+  }
+
+  void _retryMap() {
+    setState(() {
+      _mapReady = false;
+      _mapError = false;
+      _mapRetry++;
+    });
+  }
+
+  void _handleMapReady() {
     if (!mounted) return;
-    final routeState = ref.read(activeRouteProvider);
-    final polyline = routeState.route?.polyline;
-    if (_mapReady && polyline != null && polyline.length >= 2) {
+    setState(() {
+      _mapReady = true;
+      _mapError = false;
+    });
+  }
+
+  void _handleMapTimeout() {
+    if (!mounted || _mapReady) return;
+    setState(() => _mapError = true);
+  }
+
+  void _handleMapGesture() {
+    _userInteracted = true;
+    if (!_followGps) return;
+    final navigating = ref.read(activeRouteProvider).route != null;
+    setState(() => _followGps = false);
+    if (navigating) {
+      unawaited(ref.read(appSettingsProvider.notifier).setFollowGps(false));
+    }
+  }
+
+  void _handleCameraChanged(double bearing, double zoom, double tilt) {
+    if (!mounted) return;
+    if ((bearing - _mapBearing.value).abs() >= 0.2) {
+      _mapBearing.value = bearing;
+    }
+  }
+
+  void _handleRouteTransition(
+    ActiveRouteState? previous,
+    ActiveRouteState next,
+  ) {
+    final wasNavigating = previous?.route != null;
+    final isNavigating = next.route != null;
+    if (!isNavigating && next.isLoading) return;
+    if (wasNavigating == isNavigating || !mounted) return;
+    if (isNavigating) {
+      setState(() => _followGps = true);
+      unawaited(ref.read(appSettingsProvider.notifier).setFollowGps(true));
+      return;
+    }
+    setState(() {
+      _followGps = false;
+      _resetNorthToken++;
+      _hasCenteredOnFirstFix = true;
+    });
+    _mapBearing.value = 0;
+  }
+
+  Future<void> _locateOrRecenter({
+    required LatLng? marker,
+    required bool navigating,
+    required double zoom,
+  }) async {
+    if (marker == null) {
+      final messenger = ScaffoldMessenger.maybeOf(context);
+      messenger?.showSnackBar(
+        const SnackBar(content: Text('Todavía no hay una posición GPS.')),
+      );
+      return;
+    }
+    if (navigating) {
+      setState(() => _followGps = true);
+      await ref.read(appSettingsProvider.notifier).setFollowGps(true);
+      return;
+    }
+    if (!mounted) return;
+    setState(() => _followGps = false);
+    _hasCenteredOnFirstFix = true;
+    _userInteracted = false;
+    await _centerOn(
+      marker,
+      zoom: zoom.clamp(kMapMinZoom, kMapMaxZoom).toDouble(),
+      bearing: 0,
+      tilt: 0,
+    );
+  }
+
+  Future<void> _resetNorthUp({required bool navigating}) async {
+    _mapBearing.value = 0;
+    _userInteracted = true;
+    if (navigating) {
       setState(() => _followGps = false);
-      _mapController.fitCamera(
-        CameraFit.bounds(
-          bounds: LatLngBounds.fromPoints(polyline),
-          padding: const EdgeInsets.all(48),
+    }
+    if (!_mapReady) return;
+    await _mapHandle.resetNorth(resetTilt: true);
+  }
+
+  void _scheduleInitialCenter({
+    required LatLng? marker,
+    required bool isLive,
+    required bool navigating,
+    required double zoom,
+  }) {
+    if (!_mapReady ||
+        marker == null ||
+        !isLive ||
+        navigating ||
+        _hasCenteredOnFirstFix ||
+        _userInteracted) {
+      return;
+    }
+    _hasCenteredOnFirstFix = true;
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (!mounted) return;
+      unawaited(
+        _centerOn(
+          marker,
+          zoom: zoom.clamp(kMapMinZoom, kMapMaxZoom).toDouble(),
+          bearing: 0,
+          tilt: 0,
         ),
       );
+    });
+  }
+
+  void _handleVoiceGuidance(NavigationGuide guide) {
+    if (!ref.read(appSettingsProvider).voiceGuidanceEnabled) return;
+    if (ref.read(activeRouteProvider).route == null) {
+      _spokenInstruction = null;
+      _spokenBand = -1;
+      return;
     }
+    final band = guide.distanceToManeuverM <= 80
+        ? 0
+        : guide.distanceToManeuverM <= 300
+        ? 1
+        : guide.distanceToManeuverM <= 800
+        ? 2
+        : -1;
+    if (band < 0) return;
+    final isNewInstruction = guide.instruction != _spokenInstruction;
+    if (!isNewInstruction && band >= _spokenBand) return;
+    _spokenInstruction = guide.instruction;
+    _spokenBand = band;
+    unawaited(VoiceGuidanceService.speak(guide.instruction));
   }
 
   @override
@@ -100,6 +244,11 @@ class _NavigationPanelState extends ConsumerState<NavigationPanel> {
         if (mounted && _followGps != next) setState(() => _followGps = next);
       },
     );
+    ref.listen<NavigationGuide>(
+      navigationGuideProvider,
+      (_, next) => _handleVoiceGuidance(next),
+    );
+    ref.listen<ActiveRouteState>(activeRouteProvider, _handleRouteTransition);
     final isLive = mode == TelemetryMode.live;
     final trail = ref.watch(activeMapTrailProvider);
     final marker = ref.watch(activeMapPositionProvider);
@@ -107,18 +256,48 @@ class _NavigationPanelState extends ConsumerState<NavigationPanel> {
     final gpsConnected = ref.watch(gpsConnectedProvider);
     final activeRouteState = ref.watch(activeRouteProvider);
     final activeRoute = activeRouteState.route;
+    final progress = ref.watch(routeProgressProvider);
+    final heading = ref.watch(headingReadingProvider);
     final guide = ref.watch(navigationGuideProvider);
-    final initialCenter =
-        marker ?? activeRoute?.destination ?? kNeutralMapCenter;
     final initialZoom = marker == null && activeRoute == null
         ? 2.0
         : mapSettings.initialZoom;
+    final speedKmh = liveSnapshot?.telemetry.speed.kmh ?? 0;
+    final baseFollowZoom = speedKmh < 8
+        ? 17.4
+        : speedKmh < 30
+        ? 16.8
+        : speedKmh < 60
+        ? 15.8
+        : speedKmh < 90
+        ? 14.9
+        : 14.1;
+    final followZoom = progress != null && progress.distanceToNextStepM < 130
+        ? baseFollowZoom + 0.45
+        : baseFollowZoom;
+    final cameraBearingDeg = heading.hasHeading && heading.isReliable
+        ? heading.headingDeg
+        : progress?.segmentBearingDeg;
+    final navigating = activeRoute != null;
+    final followTilt = speedKmh < 10
+        ? kNavigationCameraTilt - 6
+        : speedKmh < 55
+        ? kNavigationCameraTilt
+        : kNavigationCameraTilt + 6;
+    final lookAheadMeters = 90.0 + (speedKmh * 0.8).clamp(0.0, 80.0).toDouble();
+    final followingRoute =
+        _followGps &&
+        mapSettings.followGps &&
+        isLive &&
+        navigating &&
+        marker != null;
 
-    ref.listen<LatLng?>(activeMapPositionProvider, (_, next) {
-      if (next != null && _followGps && mapSettings.followGps && isLive) {
-        _centerOn(next);
-      }
-    });
+    _scheduleInitialCenter(
+      marker: marker,
+      isLive: isLive && gpsConnected,
+      navigating: navigating,
+      zoom: _freeLocationZoom(mapSettings.initialZoom),
+    );
 
     final title = 'MAPA · NAVEGACIÓN';
     final trailing = isLive
@@ -141,41 +320,45 @@ class _NavigationPanelState extends ConsumerState<NavigationPanel> {
           )
         : const SizedBox.shrink();
 
-    final polylines = <Polyline>[
-      if (activeRoute != null && activeRoute.polyline.length >= 2)
-        Polyline(
-          points: activeRoute.polyline,
-          strokeWidth: 6,
-          color: AdventureColors.iceBlue,
-          borderStrokeWidth: 2,
-          borderColor: AdventureColors.graphite,
-        ),
-      if (trail.length >= 2 && (activeRoute == null || isLive))
-        Polyline(
-          points: trail,
-          strokeWidth: 4.5,
-          color: AdventureColors.cyan,
-          borderStrokeWidth: 1.5,
-          borderColor: AdventureColors.graphite,
-        ),
-    ];
-
-    final markers = <Marker>[
-      if (activeRoute != null)
-        Marker(
-          point: activeRoute.destination,
-          width: 34,
-          height: 34,
-          child: const _DestinationMarker(),
-        ),
-      if (isLive && gpsConnected && liveSnapshot?.currentLatLng != null)
-        Marker(
-          point: liveSnapshot!.currentLatLng!,
-          width: 42,
-          height: 42,
-          child: const _PositionMarker(),
-        ),
-    ];
+    final mapConfig = NavigationMapConfig(
+      data: NavigationMapData(
+        initialZoom: initialZoom,
+        position: isLive && gpsConnected ? marker : null,
+        headingDeg: liveSnapshot?.headingDeg,
+        cameraBearingDeg: cameraBearingDeg,
+        route: activeRoute?.polyline ?? const <LatLng>[],
+        pendingRoute: progress?.remainingPolyline ?? const <LatLng>[],
+        completedRoute: progress?.completedPolyline ?? const <LatLng>[],
+        trail: activeRoute == null || isLive ? trail : const <LatLng>[],
+        destination: activeRoute?.destination,
+        styleUrl: kOpenFreeMapLibertyStyle,
+        followPosition: followingRoute,
+        followZoom: followZoom,
+        followTilt: followTilt,
+        cameraLookAheadMeters: lookAheadMeters,
+        resetToNorthUp: !navigating,
+        resetToken: _resetNorthToken,
+      ),
+      callbacks: NavigationMapCallbacks(
+        onReady: _handleMapReady,
+        onStyleLoadTimeout: _handleMapTimeout,
+        onGesture: _handleMapGesture,
+        onCameraChanged: _handleCameraChanged,
+        onLongPress: widget.expanded
+            ? (latLng) {
+                unawaited(
+                  _setCustomDestination(
+                    latLng,
+                    'Punto en mapa (${latLng.latitude.toStringAsFixed(3)}, ${latLng.longitude.toStringAsFixed(3)})',
+                  ),
+                );
+              }
+            : null,
+      ),
+      handle: _mapHandle,
+      expanded: widget.expanded,
+      retryToken: _mapRetry,
+    );
 
     return AdventurePanel(
       title: title,
@@ -192,98 +375,40 @@ class _NavigationPanelState extends ConsumerState<NavigationPanel> {
                   child: Stack(
                     children: [
                       const Positioned.fill(child: _MapBackdrop()),
-                      FlutterMap(
-                        mapController: _mapController,
-                        options: MapOptions(
-                          initialCenter: initialCenter,
-                          initialZoom: initialZoom,
-                          minZoom: 3,
-                          maxZoom: 18,
-                          backgroundColor: Colors.transparent,
-                          onMapReady: () {
-                            _mapReady = true;
-                          },
-                          onLongPress: widget.expanded
-                              ? (_, latLng) {
-                                  unawaited(
-                                    _setCustomDestination(
-                                      latLng,
-                                      'Punto en mapa (${latLng.latitude.toStringAsFixed(3)}, ${latLng.longitude.toStringAsFixed(3)})',
-                                    ),
-                                  );
-                                }
-                              : null,
-                          onPositionChanged: (_, hasGesture) {
-                            if (hasGesture && _followGps) {
-                              setState(() => _followGps = false);
-                              ref
-                                  .read(appSettingsProvider.notifier)
-                                  .setFollowGps(false);
-                            }
-                          },
-                          interactionOptions: const InteractionOptions(
-                            flags:
-                                InteractiveFlag.all & ~InteractiveFlag.rotate,
-                          ),
+                      ref.watch(navigationMapBuilderProvider)(
+                        context,
+                        mapConfig,
+                      ),
+                      if (!_mapReady && !_mapError)
+                        const Positioned.fill(
+                          child: IgnorePointer(child: _MapBackdrop()),
                         ),
-                        children: [
-                          TileLayer(
-                            key: ValueKey<int>(_tileRetry),
-                            urlTemplate:
-                                'https://basemaps.cartocdn.com/rastertiles/voyager/{z}/{x}/{y}.png',
-                            fallbackUrl:
-                                'https://tile.openstreetmap.org/{z}/{x}/{y}.png',
-                            userAgentPackageName:
-                                'com.example.moto_dash_adventure',
-                            tileProvider: _tileProvider,
-                            maxNativeZoom: 19,
-                            maxZoom: 18,
-                            tileBuilder: (context, tileWidget, tile) {
-                              _registerTileDisplayed(tile);
-                              return tileWidget;
-                            },
-                            errorTileCallback: (tile, error, stackTrace) {
-                              _consecutiveTileErrors++;
-                              final statusCode =
-                                  RegExp(
-                                    r'\b[45]\d{2}\b',
-                                  ).firstMatch(error.toString())?.group(0) ??
-                                  'no disponible';
-                              final coordinates = tile.coordinates;
-                              debugPrint(
-                                'Map tile error HTTP=$statusCode '
-                                '${coordinates.z}/${coordinates.x}/${coordinates.y}: '
-                                '$error',
-                              );
-                              if (_consecutiveTileErrors >= 4 &&
-                                  !_tileError &&
-                                  mounted) {
-                                setState(() => _tileError = true);
-                              }
-                            },
-                          ),
-                          if (polylines.isNotEmpty)
-                            PolylineLayer(polylines: polylines),
-                          MarkerLayer(markers: markers),
-                          RichAttributionWidget(
-                            attributions: [
-                              TextSourceAttribution(
-                                '© OpenStreetMap contributors',
-                                onTap: () =>
-                                    AndroidDeviceBridge.openExternalUrl(
-                                      'https://www.openstreetmap.org/copyright',
-                                    ),
+                      if (_mapError)
+                        Positioned.fill(
+                          child: _MapErrorOverlay(onRetry: _retryMap),
+                        ),
+                      Positioned(
+                        bottom: 8,
+                        left: 8,
+                        child: _MapCompass(
+                          bearing: _mapBearing,
+                          onTap: () =>
+                              unawaited(_resetNorthUp(navigating: navigating)),
+                        ),
+                      ),
+                      Positioned(
+                        bottom: 4,
+                        right: 6,
+                        child: _MapAttribution(
+                          onOpenStreetMap: () =>
+                              AndroidDeviceBridge.openExternalUrl(
+                                kOpenStreetMapCopyrightUrl,
                               ),
-                              TextSourceAttribution(
-                                '© CARTO',
-                                onTap: () =>
-                                    AndroidDeviceBridge.openExternalUrl(
-                                      'https://carto.com/attributions',
-                                    ),
+                          onOpenFreeMap: () =>
+                              AndroidDeviceBridge.openExternalUrl(
+                                kOpenFreeMapAttributionUrl,
                               ),
-                            ],
-                          ),
-                        ],
+                        ),
                       ),
                       Positioned(
                         top: 8,
@@ -321,64 +446,6 @@ class _NavigationPanelState extends ConsumerState<NavigationPanel> {
                                     activeRouteState.isRecalculating,
                               ),
                             ],
-
-                            if (_tileError) ...[
-                              const SizedBox(height: 6),
-                              Container(
-                                padding: const EdgeInsets.symmetric(
-                                  horizontal: 8,
-                                  vertical: 4,
-                                ),
-                                decoration: BoxDecoration(
-                                  color: AdventureColors.graphite.withValues(
-                                    alpha: 0.9,
-                                  ),
-                                  borderRadius: BorderRadius.circular(6),
-                                  border: Border.all(
-                                    color: AdventureColors.orange.withValues(
-                                      alpha: 0.6,
-                                    ),
-                                  ),
-                                ),
-                                child: Row(
-                                  mainAxisSize: MainAxisSize.min,
-                                  children: [
-                                    const Text(
-                                      'No se pudieron cargar varias teselas',
-                                      style: TextStyle(
-                                        color: AdventureColors.orange,
-                                        fontSize: 9,
-                                        fontWeight: FontWeight.w600,
-                                      ),
-                                    ),
-                                    const SizedBox(width: 6),
-                                    Semantics(
-                                      button: true,
-                                      label: 'Reintentar carga del mapa',
-                                      child: InkWell(
-                                        onTap: () {
-                                          setState(() {
-                                            _consecutiveTileErrors = 0;
-                                            _tileError = false;
-                                            _tileProvider = _newTileProvider();
-                                            _tileRetry++;
-                                          });
-                                        },
-                                        borderRadius: BorderRadius.circular(4),
-                                        child: const Padding(
-                                          padding: EdgeInsets.all(2),
-                                          child: Icon(
-                                            Icons.refresh,
-                                            size: 14,
-                                            color: AdventureColors.cyan,
-                                          ),
-                                        ),
-                                      ),
-                                    ),
-                                  ],
-                                ),
-                              ),
-                            ],
                           ],
                         ),
                       ),
@@ -390,18 +457,28 @@ class _NavigationPanelState extends ConsumerState<NavigationPanel> {
                             mainAxisSize: MainAxisSize.min,
                             children: [
                               _MapActionButton(
-                                icon: _followGps
+                                icon: navigating && !_followGps
+                                    ? Icons.navigation
+                                    : _followGps
                                     ? Icons.gps_fixed
                                     : Icons.my_location,
-                                tooltip: _followGps
-                                    ? 'Siguiendo posición'
-                                    : 'Centrar en moto',
-                                active: _followGps,
-                                onTap: () {
-                                  if (marker == null) return;
-                                  setState(() => _followGps = true);
-                                  _centerOn(marker, zoom: 16.0);
-                                },
+                                tooltip: navigating
+                                    ? _followGps
+                                          ? 'Siguiendo ruta'
+                                          : 'Recentrar en ruta'
+                                    : 'Mi ubicación',
+                                active: navigating && _followGps,
+                                onTap: () => unawaited(
+                                  _locateOrRecenter(
+                                    marker: marker,
+                                    navigating: navigating,
+                                    zoom: navigating
+                                        ? followZoom
+                                        : _freeLocationZoom(
+                                            mapSettings.initialZoom,
+                                          ),
+                                  ),
+                                ),
                               ),
                               const SizedBox(height: 6),
                               _MapActionButton(
@@ -415,18 +492,7 @@ class _NavigationPanelState extends ConsumerState<NavigationPanel> {
                                 tooltip: 'Alejar mapa',
                                 onTap: () => _adjustZoom(-1.0),
                               ),
-                              if (isLive) ...[
-                                const SizedBox(height: 6),
-                                _MapActionButton(
-                                  icon: Icons.restart_alt,
-                                  tooltip: 'Reiniciar viaje',
-                                  onTap: () {
-                                    ref
-                                        .read(liveGpsTrackerProvider)
-                                        .resetTrip();
-                                  },
-                                ),
-                              ],
+
                               if (activeRoute != null) ...[
                                 const SizedBox(height: 6),
                                 _MapActionButton(
@@ -1097,6 +1163,109 @@ class _LiveStatusTag extends StatelessWidget {
   }
 }
 
+class _MapCompass extends StatelessWidget {
+  const _MapCompass({required this.bearing, required this.onTap});
+
+  final ValueListenable<double> bearing;
+  final VoidCallback onTap;
+
+  @override
+  Widget build(BuildContext context) {
+    return ValueListenableBuilder<double>(
+      valueListenable: bearing,
+      builder: (context, value, _) {
+        final normalized = ((value % 360) + 360) % 360;
+        final isNorthUp = normalized < 0.5 || normalized > 359.5;
+        final color = isNorthUp ? AdventureColors.cyan : AdventureColors.orange;
+        final degreeText = isNorthUp
+            ? 'N'
+            : '${normalized.round().toString().padLeft(3, '0')}°';
+        final label = isNorthUp
+            ? 'Mapa orientado al norte. Toca para mantener el norte arriba.'
+            : 'Mapa girado $degreeText. Toca para volver al norte.';
+
+        return Semantics(
+          button: true,
+          label: label,
+          child: Tooltip(
+            message: label,
+            child: GestureDetector(
+              onTap: onTap,
+              child: Container(
+                width: 58,
+                height: 58,
+                decoration: BoxDecoration(
+                  color: AdventureColors.graphite.withValues(alpha: 0.82),
+                  shape: BoxShape.circle,
+                  border: Border.all(color: color.withValues(alpha: 0.45)),
+                ),
+                child: Stack(
+                  alignment: Alignment.center,
+                  children: [
+                    CustomPaint(
+                      size: const Size.square(50),
+                      painter: _CompassDialPainter(color: color),
+                    ),
+                    Transform.rotate(
+                      angle: -normalized * math.pi / 180,
+                      child: Icon(Icons.navigation, size: 22, color: color),
+                    ),
+                    Positioned(
+                      bottom: 4,
+                      child: Text(
+                        degreeText,
+                        style: TextStyle(
+                          color: color,
+                          fontFamily: 'BarlowCondensed',
+                          fontSize: 9,
+                          fontWeight: FontWeight.w700,
+                        ),
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+            ),
+          ),
+        );
+      },
+    );
+  }
+}
+
+class _CompassDialPainter extends CustomPainter {
+  const _CompassDialPainter({required this.color});
+
+  final Color color;
+
+  @override
+  void paint(Canvas canvas, Size size) {
+    final center = size.center(Offset.zero);
+    final radius = size.shortestSide / 2;
+    final paint = Paint()
+      ..color = color.withValues(alpha: 0.28)
+      ..style = PaintingStyle.stroke
+      ..strokeWidth = 1;
+    canvas.drawCircle(center, radius - 2, paint);
+    for (var i = 0; i < 8; i++) {
+      final angle = (i * 45 - 90) * math.pi / 180;
+      final outer = Offset(
+        center.dx + math.cos(angle) * (radius - 4),
+        center.dy + math.sin(angle) * (radius - 4),
+      );
+      final inner = Offset(
+        center.dx + math.cos(angle) * (radius - (i.isEven ? 10 : 7)),
+        center.dy + math.sin(angle) * (radius - (i.isEven ? 10 : 7)),
+      );
+      canvas.drawLine(inner, outer, paint);
+    }
+  }
+
+  @override
+  bool shouldRepaint(_CompassDialPainter oldDelegate) =>
+      oldDelegate.color != color;
+}
+
 class _MapBackdrop extends StatelessWidget {
   const _MapBackdrop();
 
@@ -1163,10 +1332,10 @@ class _MapActionButton extends StatelessWidget {
           onTap: onTap,
           borderRadius: BorderRadius.circular(10),
           child: Container(
-            width: 44,
-            height: 44,
+            width: 48,
+            height: 48,
             decoration: BoxDecoration(
-              borderRadius: BorderRadius.circular(10),
+              borderRadius: BorderRadius.circular(11),
               border: Border.all(
                 color: active
                     ? AdventureColors.cyan
@@ -1185,57 +1354,96 @@ class _MapActionButton extends StatelessWidget {
   }
 }
 
-class _PositionMarker extends StatelessWidget {
-  const _PositionMarker();
+class _MapErrorOverlay extends StatelessWidget {
+  const _MapErrorOverlay({required this.onRetry});
+
+  final VoidCallback onRetry;
 
   @override
   Widget build(BuildContext context) {
-    return Container(
-      decoration: BoxDecoration(
-        shape: BoxShape.circle,
-        color: AdventureColors.cyan.withValues(alpha: 0.25),
-        border: Border.all(
-          color: AdventureColors.cyan.withValues(alpha: 0.5),
-          width: 1.5,
-        ),
-        boxShadow: [
-          BoxShadow(
-            color: AdventureColors.cyan.withValues(alpha: 0.45),
-            blurRadius: 14,
-          ),
-        ],
-      ),
+    return ColoredBox(
+      color: AdventureColors.graphite.withValues(alpha: 0.94),
       child: Center(
-        child: Container(
-          width: 20,
-          height: 20,
-          decoration: const BoxDecoration(
-            shape: BoxShape.circle,
-            color: AdventureColors.cyan,
-          ),
-          child: const Icon(
-            Icons.navigation,
-            size: 13,
-            color: AdventureColors.graphite,
-          ),
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            const Icon(
+              Icons.cloud_off,
+              size: 36,
+              color: AdventureColors.orange,
+            ),
+            const SizedBox(height: 8),
+            const Text(
+              'No se pudo cargar el mapa online',
+              style: TextStyle(
+                color: AdventureColors.white,
+                fontSize: 12,
+                fontWeight: FontWeight.w600,
+              ),
+            ),
+            const SizedBox(height: 4),
+            const Text(
+              'Comprueba la conexión o usa un mapa descargado.',
+              style: TextStyle(color: AdventureColors.muted, fontSize: 9),
+            ),
+            const SizedBox(height: 10),
+            OutlinedButton.icon(
+              onPressed: onRetry,
+              icon: const Icon(Icons.refresh, size: 14),
+              label: const Text('REINTENTAR'),
+            ),
+          ],
         ),
       ),
     );
   }
 }
 
-class _DestinationMarker extends StatelessWidget {
-  const _DestinationMarker();
+class _MapAttribution extends StatelessWidget {
+  const _MapAttribution({
+    required this.onOpenStreetMap,
+    required this.onOpenFreeMap,
+  });
+
+  final VoidCallback onOpenStreetMap;
+  final VoidCallback onOpenFreeMap;
 
   @override
   Widget build(BuildContext context) {
-    return Container(
+    return DecoratedBox(
       decoration: BoxDecoration(
-        color: AdventureColors.orange.withValues(alpha: 0.18),
-        shape: BoxShape.circle,
-        border: Border.all(color: AdventureColors.orange),
+        color: AdventureColors.graphite.withValues(alpha: 0.72),
+        borderRadius: BorderRadius.circular(4),
       ),
-      child: const Icon(Icons.flag, size: 16, color: AdventureColors.orange),
+      child: Padding(
+        padding: const EdgeInsets.symmetric(horizontal: 5, vertical: 2),
+        child: Row(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            _attributionLink('© OpenStreetMap', onOpenStreetMap),
+            const Text(
+              ' · ',
+              style: TextStyle(color: AdventureColors.muted, fontSize: 7),
+            ),
+            _attributionLink('OpenFreeMap', onOpenFreeMap),
+          ],
+        ),
+      ),
+    );
+  }
+
+  Widget _attributionLink(String label, VoidCallback onTap) {
+    return InkWell(
+      onTap: onTap,
+      child: Text(
+        label,
+        style: const TextStyle(
+          color: AdventureColors.soft,
+          fontSize: 7,
+          decoration: TextDecoration.underline,
+          decorationColor: AdventureColors.soft,
+        ),
+      ),
     );
   }
 }
@@ -1247,6 +1455,8 @@ IconData _maneuverIcon(ManeuverType maneuver) {
     ManeuverType.straight => Icons.straight,
     ManeuverType.roundabout => Icons.roundabout_left,
     ManeuverType.uTurn => Icons.u_turn_left,
+    ManeuverType.depart => Icons.navigation,
+    ManeuverType.arrive => Icons.flag,
   };
 }
 

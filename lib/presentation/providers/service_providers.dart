@@ -4,13 +4,16 @@ import '../../core/platform/host_platform.dart';
 import '../../core/platform/platform_provider.dart';
 import '../../domain/models/service_state.dart';
 import '../../data/device/android_bluetooth_service.dart';
+import '../../data/device/android_compass_service.dart';
 import '../../data/device/android_media_service.dart';
 import '../../data/device/android_notification_service.dart';
 import '../../data/device/flutter_orientation_service.dart';
 import '../../data/device/geolocator_gps_service.dart';
 import '../../data/device/unavailable_bluetooth_service.dart';
+import '../../data/device/unavailable_compass_service.dart';
 import '../../data/device/unavailable_platform_services.dart';
 import '../../services/interfaces/bluetooth_service.dart';
+import '../../services/interfaces/compass_service.dart';
 import '../../services/interfaces/gps_service.dart';
 import '../../services/interfaces/media_service.dart';
 import '../../services/interfaces/notification_service.dart';
@@ -25,6 +28,7 @@ final platformProvider = Provider<AppPlatform>((ref) {
 final gpsServiceProvider = Provider<GpsService>((ref) {
   if (!kIsWeb && isAndroidHost) {
     final service = GeolocatorGpsService();
+    ref.onDispose(service.dispose);
     return service;
   }
   return UnavailableGpsService();
@@ -66,3 +70,10 @@ final notificationServiceProvider = Provider<NotificationService>((ref) {
 final orientationServiceProvider = Provider<OrientationService>(
   (ref) => const FlutterOrientationService(),
 );
+
+final compassServiceProvider = Provider<CompassService>((ref) {
+  if (!kIsWeb && isAndroidHost) {
+    return AndroidCompassService();
+  }
+  return const UnavailableCompassService();
+});

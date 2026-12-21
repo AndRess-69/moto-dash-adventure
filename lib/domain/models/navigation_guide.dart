@@ -1,4 +1,4 @@
-enum ManeuverType { left, right, straight, roundabout, uTurn }
+enum ManeuverType { left, right, straight, roundabout, uTurn, depart, arrive }
 
 /// Instrucción derivada de una ruta calculada por el proveedor de rutas.
 class NavigationGuide {

@@ -1,4 +1,13 @@
-enum EstimatedGear { unknown, neutral, first, second, third, fourth, fifth }
+enum EstimatedGear {
+  unknown,
+  neutral,
+  first,
+  second,
+  third,
+  fourth,
+  fifth,
+  sixth,
+}
 
 extension EstimatedGearLabel on EstimatedGear {
   String get label => switch (this) {
@@ -9,6 +18,7 @@ extension EstimatedGearLabel on EstimatedGear {
     EstimatedGear.third => '3ª',
     EstimatedGear.fourth => '4ª',
     EstimatedGear.fifth => '5ª',
+    EstimatedGear.sixth => '6ª',
   };
 }
 
@@ -33,13 +43,18 @@ class GearEstimate {
 
 /// Estimación de marcha por velocidad GPS.
 ///
-/// Rangos: N 0-3, 1ª >3-20, 2ª >20-35, 3ª >35-50, 4ª >50-70 y 5ª >70 km/h.
+/// Los límites son editables desde el perfil activo. Por defecto: N 0-3,
+/// 1ª >3-20, 2ª >20-35, 3ª >35-50, 4ª >50-70, 5ª >70-95 y 6ª >95 km/h.
 /// La histéresis evita cambios repetidos cerca de cada umbral.
 class GearEstimator {
-  GearEstimator({this.hysteresisKmh = 3.0});
+  GearEstimator({
+    this.boundariesKmh = defaultBoundariesKmh,
+    this.hysteresisKmh = 3.0,
+  }) : assert(boundariesKmh.length == 6);
 
-  static const _boundaries = <double>[3, 20, 35, 50, 70];
+  static const defaultBoundariesKmh = <double>[3, 20, 35, 50, 70, 95];
 
+  final List<double> boundariesKmh;
   final double hysteresisKmh;
   EstimatedGear _current = EstimatedGear.unknown;
 
@@ -67,22 +82,23 @@ class GearEstimator {
   }
 
   EstimatedGear _rawGear(double speed) {
-    if (speed <= _boundaries[0]) return EstimatedGear.neutral;
-    if (speed <= _boundaries[1]) return EstimatedGear.first;
-    if (speed <= _boundaries[2]) return EstimatedGear.second;
-    if (speed <= _boundaries[3]) return EstimatedGear.third;
-    if (speed <= _boundaries[4]) return EstimatedGear.fourth;
-    return EstimatedGear.fifth;
+    for (var i = 0; i < boundariesKmh.length; i++) {
+      if (speed <= boundariesKmh[i]) {
+        return EstimatedGear.values[i + 1];
+      }
+    }
+    return EstimatedGear.sixth;
   }
 
   EstimatedGear _withHysteresis(double speed, EstimatedGear current) {
     var index = current.index - 1;
     if (index < 0) return _rawGear(speed);
 
-    while (index < 5 && speed > _boundaries[index] + hysteresisKmh) {
+    while (index < boundariesKmh.length &&
+        speed > boundariesKmh[index] + hysteresisKmh) {
       index++;
     }
-    while (index > 0 && speed <= _boundaries[index - 1] - hysteresisKmh) {
+    while (index > 0 && speed <= boundariesKmh[index - 1] - hysteresisKmh) {
       index--;
     }
     return EstimatedGear.values[index + 1];

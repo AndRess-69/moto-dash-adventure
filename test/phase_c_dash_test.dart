@@ -16,7 +16,7 @@ import 'package:moto_dash_adventure/domain/models/vehicle_speed.dart';
 import 'package:moto_dash_adventure/presentation/providers/dashboard_providers.dart';
 import 'package:moto_dash_adventure/presentation/providers/media_player_provider.dart';
 import 'package:moto_dash_adventure/presentation/screens/dashboard_screen.dart';
-import 'package:moto_dash_adventure/presentation/widgets/tft_tachometer.dart';
+import 'package:moto_dash_adventure/features/dash_v2/widgets/dash_tachometer.dart';
 import 'package:moto_dash_adventure/services/interfaces/media_service.dart';
 
 class _TestRouteController extends ActiveRouteController {
@@ -150,7 +150,7 @@ void main() {
         SharedPreferences.setMockInitialValues({});
         await _pumpDashboard(tester, size);
 
-        expect(find.byType(TftTachometer), findsOneWidget);
+        expect(find.byType(DashTachometer), findsOneWidget);
         final speedFinder = find.byKey(const Key('dash-speed-value'));
         final gearFinder = find.byKey(const Key('dash-gear-value'));
         expect(speedFinder, findsOneWidget);
@@ -159,13 +159,12 @@ void main() {
         final speed = tester.widget<Text>(speedFinder);
         final gear = tester.widget<Text>(gearFinder);
         expect(speed.data, '48');
-        expect(gear.data, '~2ª');
+        expect(gear.data, '2');
         expect(speed.style?.fontSize, greaterThan(70));
         expect(gear.style?.fontSize, greaterThan(36));
-        expect(find.text('EST'), findsOneWidget);
         expect(find.byKey(const Key('dash-rpm-value')), findsOneWidget);
 
-        final dial = tester.getRect(find.byType(TftTachometer));
+        final dial = tester.getRect(find.byType(DashTachometer));
         expect(dial.left, greaterThanOrEqualTo(0));
         expect(dial.top, greaterThanOrEqualTo(0));
         expect(dial.right, lessThanOrEqualTo(size.width));
@@ -190,8 +189,8 @@ void main() {
     final gear = tester.widget<Text>(find.byKey(const Key('dash-gear-value')));
     expect(speed.data, '—');
     expect(gear.data, '—');
-    expect(find.text('SIN GPS'), findsWidgets);
-    expect(find.byType(TftTachometer), findsOneWidget);
+    expect(find.textContaining('GPS SIN'), findsOneWidget);
+    expect(find.byType(DashTachometer), findsOneWidget);
     expect(tester.takeException(), isNull);
   });
 
@@ -216,10 +215,10 @@ void main() {
     await tester.pump();
     await tester.pump(const Duration(milliseconds: 420));
 
-    expect(find.text('NAVEGACIÓN'), findsOneWidget);
     expect(find.text('320 m'), findsOneWidget);
     expect(find.textContaining('Taller Central'), findsWidgets);
-    expect(find.byIcon(Icons.turn_right), findsOneWidget);
+    expect(find.textContaining('Gira a la derecha'), findsOneWidget);
+    expect(find.byIcon(Icons.navigation), findsOneWidget);
     expect(find.byKey(const Key('dash-speed-value')), findsOneWidget);
     expect(find.byKey(const Key('dash-gear-value')), findsOneWidget);
     expect(tester.takeException(), isNull);
@@ -237,7 +236,6 @@ void main() {
 
     expect(find.text('Ruta 66'), findsOneWidget);
     expect(find.text('Prueba'), findsOneWidget);
-    expect(find.text('SPOTIFY'), findsOneWidget);
     expect(find.byIcon(Icons.pause), findsOneWidget);
     expect(find.byKey(const Key('dash-speed-value')), findsOneWidget);
     expect(tester.takeException(), isNull);

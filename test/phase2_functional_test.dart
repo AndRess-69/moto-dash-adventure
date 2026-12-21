@@ -1,8 +1,6 @@
 import 'dart:async';
 
 import 'package:flutter/material.dart';
-import 'package:flutter_map/flutter_map.dart';
-import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:latlong2/latlong.dart';
 import 'package:moto_dash_adventure/core/theme/adventure_theme.dart';
@@ -16,6 +14,7 @@ import 'package:moto_dash_adventure/domain/models/service_state.dart';
 import 'package:moto_dash_adventure/domain/models/tachometer_zone.dart';
 import 'package:moto_dash_adventure/domain/models/vehicle_speed.dart';
 import 'package:moto_dash_adventure/presentation/providers/dashboard_providers.dart';
+import 'package:moto_dash_adventure/presentation/widgets/map/navigation_map.dart';
 import 'package:moto_dash_adventure/presentation/widgets/tft_tachometer.dart';
 import 'package:moto_dash_adventure/services/interfaces/gps_service.dart';
 
@@ -226,24 +225,13 @@ void main() {
     expect(tester.takeException(), isNull);
   });
 
-  test('mapTileProviderFactoryProvider crea providers independientes', () {
-    final container = ProviderContainer();
-    addTearDown(container.dispose);
-    final createProvider = container.read(mapTileProviderFactoryProvider);
-    final first = createProvider();
-    final second = createProvider();
-    addTearDown(first.dispose);
-    addTearDown(second.dispose);
-
-    expect(identical(first, second), isFalse);
-    expect(first.headers['User-Agent'], contains('MotoDashAdventure'));
-    expect(
-      () => TileLayer(
-        urlTemplate: 'https://example.com/{z}/{x}/{y}.png',
-        tileProvider: first,
-      ),
-      returnsNormally,
-    );
+  test('el mapa usa OpenFreeMap y un User-Agent identificable', () {
+    final style = Uri.parse(kOpenFreeMapDarkStyle);
+    expect(style.scheme, 'https');
+    expect(style.host, 'tiles.openfreemap.org');
+    expect(style.query, isEmpty);
+    expect(kMapUserAgent, contains('MotoDashAdventure'));
+    expect(kMapUserAgent, isNot(contains('api_key')));
   });
 
   test('guía de navegación calcula la próxima maniobra', () {

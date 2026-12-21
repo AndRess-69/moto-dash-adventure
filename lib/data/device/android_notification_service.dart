@@ -23,6 +23,7 @@ class AndroidNotificationService implements NotificationService {
   StreamSubscription<dynamic>? _eventSubscription;
   List<NotificationItem> _latest = const [];
   bool _started = false;
+  bool _hasAccess = false;
 
   void _startListening() {
     if (_started) return;
@@ -43,6 +44,12 @@ class AndroidNotificationService implements NotificationService {
 
   void _handleEvent(dynamic event) {
     if (event is! Map) return;
+    final granted = event['hasAccess'] as bool?;
+    if (granted != null) _hasAccess = granted;
+    if (!_hasAccess) {
+      _emit(const []);
+      return;
+    }
     final raw = event['notifications'];
     if (raw is! List) return;
     _emit(
@@ -138,13 +145,19 @@ class AndroidNotificationService implements NotificationService {
   @override
   Future<bool> isAccessGranted() async {
     try {
-      return await _methodChannel.invokeMethod<bool>(
+      final granted =
+          await _methodChannel.invokeMethod<bool>(
             'isNotificationAccessGranted',
           ) ??
           false;
+      _hasAccess = granted;
+      if (!granted) _emit(const []);
+      return granted;
     } on MissingPluginException {
+      _hasAccess = false;
       return false;
     } on PlatformException {
+      _hasAccess = false;
       return false;
     }
   }
@@ -194,6 +207,48 @@ class AndroidNotificationService implements NotificationService {
 
   @override
   Future<void> cancelAll() async {}
+
+  Future<List<Map<String, dynamic>>> getWhatsappMessages() async {
+    try {
+      final raw =
+          await _methodChannel.invokeListMethod<dynamic>(
+            'getWhatsappMessages',
+          ) ??
+          const <dynamic>[];
+      return raw
+          .whereType<Map>()
+          .map((item) => Map<String, dynamic>.from(item))
+          .toList(growable: false);
+    } on MissingPluginException {
+      return const <Map<String, dynamic>>[];
+    } on PlatformException {
+      return const <Map<String, dynamic>>[];
+    }
+  }
+
+  Future<bool> setWhatsappIntegration(bool enabled) async {
+    if (enabled && !await isAccessGranted()) return false;
+    final accepted = await _invokeBool('setWhatsappIntegration', {
+      'enabled': enabled,
+    });
+    if (!accepted) _hasAccess = false;
+    return accepted;
+  }
+
+  Future<bool> removeWhatsappMessage(String id) {
+    return _invokeBool('removeWhatsappMessage', {'id': id});
+  }
+
+  Future<bool> clearWhatsappMessages() async {
+    try {
+      await _methodChannel.invokeMethod<void>('clearWhatsappMessages');
+      return true;
+    } on MissingPluginException {
+      return false;
+    } on PlatformException {
+      return false;
+    }
+  }
 
   Future<void> dispose() async {
     await _eventSubscription?.cancel();

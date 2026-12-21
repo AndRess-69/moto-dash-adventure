@@ -16,12 +16,19 @@ class GeolocatorGpsService implements GpsService {
 
   final _controller = StreamController<GpsPosition>.broadcast();
   StreamSubscription<Position>? _subscription;
+  bool _disposed = false;
 
   @override
   Stream<GpsPosition> get positionStream => _controller.stream;
 
   @override
   Future<ServiceState<GpsPosition>> start() async {
+    if (_disposed) {
+      return const ServiceState(
+        status: ServiceStatus.unavailable,
+        message: 'Servicio GPS finalizado',
+      );
+    }
     try {
       final serviceEnabled = await Geolocator.isLocationServiceEnabled();
       if (!serviceEnabled) {
@@ -53,7 +60,9 @@ class GeolocatorGpsService implements GpsService {
       _subscription = Geolocator.getPositionStream(locationSettings: settings)
           .listen(
             (position) {
-              _controller.add(_toDomain(position));
+              if (!_disposed && !_controller.isClosed) {
+                _controller.add(_toDomain(position));
+              }
             },
             onError: (Object error) {
               _controller.addError(error);
@@ -108,5 +117,12 @@ class GeolocatorGpsService implements GpsService {
   Future<void> stop() async {
     await _subscription?.cancel();
     _subscription = null;
+  }
+
+  Future<void> dispose() async {
+    if (_disposed) return;
+    _disposed = true;
+    await stop();
+    await _controller.close();
   }
 }

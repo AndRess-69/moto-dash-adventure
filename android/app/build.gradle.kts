@@ -1,6 +1,7 @@
+import java.util.Base64
+
 plugins {
     id("com.android.application")
-    // The Flutter Gradle Plugin must be applied after the Android and Kotlin Gradle plugins.
     id("dev.flutter.flutter-gradle-plugin")
 }
 
@@ -25,11 +26,46 @@ android {
         versionName = flutter.versionName
     }
 
+    val releaseKeystoreBase64 = System.getenv("ANDROID_KEYSTORE_BASE64")
+    val releaseKeystorePassword = System.getenv("ANDROID_KEYSTORE_PASSWORD")
+    val releaseKeyAlias = System.getenv("ANDROID_KEY_ALIAS")
+    val releaseKeyPassword = System.getenv("ANDROID_KEY_PASSWORD")
+    val hasReleaseKeystore = listOf(
+        releaseKeystoreBase64,
+        releaseKeystorePassword,
+        releaseKeyAlias,
+        releaseKeyPassword,
+    ).all { !it.isNullOrBlank() }
+    val releaseKeystoreFile = rootProject.file("build/ota-release.jks")
+
+    if (hasReleaseKeystore) {
+        releaseKeystoreFile.parentFile.mkdirs()
+        releaseKeystoreFile.writeBytes(
+            Base64.getDecoder().decode(releaseKeystoreBase64!!),
+        )
+    }
+
+    val debugSigningConfig = signingConfigs.getByName("debug")
+
+    signingConfigs {
+        create("release") {
+            if (hasReleaseKeystore) {
+                storeFile = releaseKeystoreFile
+                storePassword = releaseKeystorePassword
+                keyAlias = releaseKeyAlias
+                keyPassword = releaseKeyPassword
+            } else {
+                storeFile = debugSigningConfig.storeFile
+                storePassword = debugSigningConfig.storePassword
+                keyAlias = debugSigningConfig.keyAlias
+                keyPassword = debugSigningConfig.keyPassword
+            }
+        }
+    }
+
     buildTypes {
         release {
-            // TODO: Add your own signing config for the release build.
-            // Signing with the debug keys for now, so `flutter run --release` works.
-            signingConfig = signingConfigs.getByName("debug")
+            signingConfig = signingConfigs.getByName("release")
         }
     }
 }
