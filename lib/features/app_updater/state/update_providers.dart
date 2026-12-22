@@ -36,7 +36,12 @@ final updateDownloadServiceProvider = Provider<UpdateDownloadService>((ref) {
 });
 
 final updateDirectoryProvider = FutureProvider<Directory>((ref) async {
-  return getTemporaryDirectory();
+  final base = await getTemporaryDirectory();
+  final updates = Directory('${base.path}${Platform.pathSeparator}updates');
+  if (!updates.existsSync()) {
+    updates.createSync(recursive: true);
+  }
+  return updates;
 });
 
 final updateControllerProvider =

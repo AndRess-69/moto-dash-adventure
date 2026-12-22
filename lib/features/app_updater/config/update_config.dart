@@ -22,8 +22,14 @@ class UpdateConfig {
   final Duration timeout;
 
   factory UpdateConfig.fromEnvironment() {
-    const owner = String.fromEnvironment('UPDATE_REPO_OWNER');
-    const repo = String.fromEnvironment('UPDATE_REPO_NAME');
+    const owner = String.fromEnvironment(
+      'UPDATE_REPO_OWNER',
+      defaultValue: 'AndRess-69',
+    );
+    const repo = String.fromEnvironment(
+      'UPDATE_REPO_NAME',
+      defaultValue: 'moto-dash-adventure',
+    );
     const channel = String.fromEnvironment(
       'UPDATE_CHANNEL',
       defaultValue: 'stable',

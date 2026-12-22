@@ -160,10 +160,14 @@ class UpdateController extends StateNotifier<UpdateState> {
       final allowed = await installer.canInstallUnknownApps();
       if (!allowed) {
         await installer.openInstallSettings();
-        throw const UpdateFailure(
-          'install_permission',
-          'Habilita "instalar apps desconocidas" y vuelve a pulsar INSTALAR.',
+        if (!mounted) return;
+        state = state.copyWith(
+          status: UpdateStatus.ready,
+          error: null,
+          message:
+              'Habilita "instalar apps desconocidas" y vuelve a pulsar INSTALAR.',
         );
+        return;
       }
       final started = await installer.installApk(path);
       if (!started) {

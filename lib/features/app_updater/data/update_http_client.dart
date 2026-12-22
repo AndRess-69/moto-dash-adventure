@@ -16,6 +16,7 @@ abstract class UpdateHttpClient {
     Uri uri,
     String destinationPath, {
     Duration timeout = const Duration(seconds: 20),
+    int? maxBytes,
     void Function(int received, int total)? onProgress,
     bool Function()? isCancelled,
   });
@@ -23,6 +24,24 @@ abstract class UpdateHttpClient {
 
 class DartIoUpdateHttpClient extends UpdateHttpClient {
   const DartIoUpdateHttpClient();
+
+  static const _userAgent = 'MotoDashAdventure-Updater/0.3.1';
+
+  static UpdateFailure httpFailure(int statusCode) {
+    if (statusCode == 401 || statusCode == 403 || statusCode == 429) {
+      return UpdateFailure(
+        'rate_limit',
+        'GitHub rechazó la consulta (HTTP $statusCode).',
+      );
+    }
+    if (statusCode == 404) {
+      return const UpdateFailure(
+        'not_found',
+        'No se encontró la versión publicada (HTTP 404).',
+      );
+    }
+    return UpdateFailure('network', 'Error HTTP $statusCode.');
+  }
 
   @override
   Future<Map<String, dynamic>> getJson(
@@ -32,10 +51,17 @@ class DartIoUpdateHttpClient extends UpdateHttpClient {
     final client = HttpClient();
     try {
       final request = await client.getUrl(uri).timeout(timeout);
+      request.headers.set('User-Agent', _userAgent);
+      request.headers.set(
+        'Accept',
+        uri.host.toLowerCase() == 'api.github.com'
+            ? 'application/vnd.github+json'
+            : 'application/json',
+      );
       final response = await request.close().timeout(timeout);
       final body = await utf8.decoder.bind(response).join();
       if (response.statusCode != 200) {
-        throw UpdateFailure('network', 'Error HTTP ${response.statusCode}.');
+        throw DartIoUpdateHttpClient.httpFailure(response.statusCode);
       }
       final decoded = jsonDecode(body);
       if (decoded is! Map<String, dynamic>) {
@@ -58,6 +84,7 @@ class DartIoUpdateHttpClient extends UpdateHttpClient {
     Uri uri,
     String destinationPath, {
     Duration timeout = const Duration(seconds: 20),
+    int? maxBytes,
     void Function(int received, int total)? onProgress,
     bool Function()? isCancelled,
   }) async {
@@ -65,12 +92,18 @@ class DartIoUpdateHttpClient extends UpdateHttpClient {
     final file = File(destinationPath);
     try {
       final request = await client.getUrl(uri).timeout(timeout);
+      request.headers.set('User-Agent', _userAgent);
       final response = await request.close().timeout(timeout);
       if (response.statusCode != 200) {
         await response.drain<void>();
-        throw UpdateFailure('network', 'Error HTTP ${response.statusCode}.');
+        throw DartIoUpdateHttpClient.httpFailure(response.statusCode);
       }
-      final total = response.contentLength;
+      final contentLength = response.contentLength;
+      if (maxBytes != null && contentLength > maxBytes) {
+        await response.drain<void>();
+        throw const UpdateFailure('size', 'El APK excede el tamaño permitido.');
+      }
+      final total = contentLength > 0 ? contentLength : (maxBytes ?? 0);
       var received = 0;
       final sink = file.openWrite(mode: FileMode.write);
       try {
@@ -79,15 +112,25 @@ class DartIoUpdateHttpClient extends UpdateHttpClient {
             request.abort();
             throw const UpdateCanceled();
           }
+          if (maxBytes != null && received + chunk.length > maxBytes) {
+            request.abort();
+            throw const UpdateFailure(
+              'size',
+              'El APK excede el tamaño permitido.',
+            );
+          }
           sink.add(chunk);
           received += chunk.length;
-          onProgress?.call(received, total > 0 ? total : received);
+          onProgress?.call(received, total);
         }
         await sink.flush();
       } finally {
         await sink.close();
       }
     } on UpdateCanceled {
+      _deleteIfExists(file);
+      rethrow;
+    } on UpdateFailure {
       _deleteIfExists(file);
       rethrow;
     } on SocketException {

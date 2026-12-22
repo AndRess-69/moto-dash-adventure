@@ -267,9 +267,8 @@ class MainActivity : FlutterActivity() {
                         }
                     }
                     "inspectApk" -> {
-                        val path = call.argument<String>("path")
-                        val file = if (path.isNullOrBlank()) null else File(path)
-                        if (file == null || !file.exists() || !file.name.endsWith(".apk", true)) {
+                        val file = updaterApkFile(call.argument<String>("path"))
+                        if (file == null) {
                             result.error("apk_invalid", "APK no válido", null)
                         } else {
                             val info = packageManager.getPackageArchiveInfo(
@@ -307,9 +306,8 @@ class MainActivity : FlutterActivity() {
                         }
                     }
                     "installApk" -> {
-                        val path = call.argument<String>("path")
-                        val file = if (path.isNullOrBlank()) null else File(path)
-                        if (file == null || !file.exists() || !file.name.endsWith(".apk", true)) {
+                        val file = updaterApkFile(call.argument<String>("path"))
+                        if (file == null) {
                             result.error("apk_invalid", "APK no válido", null)
                         } else {
                             val uri = FileProvider.getUriForFile(
@@ -402,8 +400,12 @@ class MainActivity : FlutterActivity() {
                         result.success(level ?: -1)
                     }
                     "openLocationSettings" -> {
-                        startActivity(Intent(Settings.ACTION_LOCATION_SOURCE_SETTINGS))
-                        result.success(null)
+                        try {
+                            startActivity(Intent(Settings.ACTION_LOCATION_SOURCE_SETTINGS))
+                            result.success(null)
+                        } catch (_: Exception) {
+                            result.success(false)
+                        }
                     }
                     "openExternalUrl" -> {
                         val url = call.argument<String>("url")
@@ -626,16 +628,24 @@ class MainActivity : FlutterActivity() {
                     requestBluetoothPermission(result)
                 }
                 "openBluetoothSettings" -> {
-                    startActivity(Intent(Settings.ACTION_BLUETOOTH_SETTINGS))
-                    result.success(null)
+                    try {
+                        startActivity(Intent(Settings.ACTION_BLUETOOTH_SETTINGS))
+                        result.success(null)
+                    } catch (_: Exception) {
+                        result.success(false)
+                    }
                 }
                 "openAppSettings" -> {
-                    val intent = Intent(
-                        Settings.ACTION_APPLICATION_DETAILS_SETTINGS,
-                        Uri.parse("package:$packageName"),
-                    )
-                    startActivity(intent)
-                    result.success(null)
+                    try {
+                        val intent = Intent(
+                            Settings.ACTION_APPLICATION_DETAILS_SETTINGS,
+                            Uri.parse("package:$packageName"),
+                        )
+                        startActivity(intent)
+                        result.success(null)
+                    } catch (_: Exception) {
+                        result.success(false)
+                    }
                 }
                 else -> result.notImplemented()
             }
@@ -1322,6 +1332,15 @@ class MainActivity : FlutterActivity() {
             @Suppress("DEPRECATION")
             PackageManager.GET_SIGNATURES
         }
+
+    private fun updaterApkFile(path: String?): File? {
+        if (path.isNullOrBlank()) return null
+        val root = File(cacheDir, "updates").canonicalFile
+        val file = File(path).canonicalFile
+        if (!file.exists() || !file.isFile || !file.name.endsWith(".apk", true)) return null
+        if (!file.path.startsWith(root.path + File.separator)) return null
+        return file
+    }
 
     private fun signatureDigests(info: PackageInfo): List<String> {
         val signatures: Array<out Signature> =

@@ -25,6 +25,7 @@ class UpdateDownloadService {
       Uri.parse(manifest.apkUrl),
       file.path,
       timeout: timeout,
+      maxBytes: manifest.fileSizeBytes,
       onProgress: onProgress,
       isCancelled: isCancelled,
     );

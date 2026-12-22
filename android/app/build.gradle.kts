@@ -36,6 +36,12 @@ android {
         releaseKeyAlias,
         releaseKeyPassword,
     ).all { !it.isNullOrBlank() }
+    val allowDebugRelease = System.getenv("ANDROID_ALLOW_DEBUG_RELEASE") == "true"
+    if (!hasReleaseKeystore && !allowDebugRelease) {
+        throw org.gradle.api.GradleException(
+            "Faltan secrets de firma release (ANDROID_KEYSTORE_BASE64, ANDROID_KEYSTORE_PASSWORD, ANDROID_KEY_ALIAS, ANDROID_KEY_PASSWORD).",
+        )
+    }
     val releaseKeystoreFile = rootProject.file("build/ota-release.jks")
 
     if (hasReleaseKeystore) {

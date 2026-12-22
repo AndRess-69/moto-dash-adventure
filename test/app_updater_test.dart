@@ -19,6 +19,7 @@ class _FakeHttpClient extends UpdateHttpClient {
   final Object? downloadError;
   final bool interrupt;
   int downloadCalls = 0;
+  int? lastMaxBytes;
 
   @override
   Future<Map<String, dynamic>> getJson(
@@ -33,10 +34,12 @@ class _FakeHttpClient extends UpdateHttpClient {
     Uri uri,
     String destinationPath, {
     Duration timeout = const Duration(seconds: 20),
+    int? maxBytes,
     void Function(int received, int total)? onProgress,
     bool Function()? isCancelled,
   }) async {
     downloadCalls++;
+    lastMaxBytes = maxBytes;
     if (isCancelled?.call() ?? false) throw const UpdateCanceled();
     if (downloadError != null) throw downloadError!;
     if (interrupt) {
@@ -73,6 +76,7 @@ class _FakeReleaseHttpClient extends UpdateHttpClient {
     Uri uri,
     String destinationPath, {
     Duration timeout = const Duration(seconds: 20),
+    int? maxBytes,
     void Function(int received, int total)? onProgress,
     bool Function()? isCancelled,
   }) async {
@@ -309,6 +313,23 @@ void main() {
     );
   });
 
+  group('cliente HTTP', () {
+    test('mapea errores de acceso y límite de GitHub', () {
+      expect(DartIoUpdateHttpClient.httpFailure(429).code, 'rate_limit');
+      expect(DartIoUpdateHttpClient.httpFailure(403).code, 'rate_limit');
+      expect(DartIoUpdateHttpClient.httpFailure(404).code, 'not_found');
+      expect(DartIoUpdateHttpClient.httpFailure(500).code, 'network');
+    });
+
+    test('pasa el tamaño del manifiesto como límite de descarga', () async {
+      final client = _FakeHttpClient();
+      final controller = _controller(directory: directory, client: client);
+      await controller.check();
+      await controller.download();
+      expect(client.lastMaxBytes, _bytes.length);
+    });
+  });
+
   group('comprobación', () {
     test('sin conexión produce error comprensible', () async {
       final controller = _controller(
@@ -480,7 +501,9 @@ void main() {
       await controller.install();
       expect(installer.settingsCalls, 1);
       expect(installer.installCalls, 0);
-      expect(controller.state.error, contains('instalar apps desconocidas'));
+      expect(controller.state.status, UpdateStatus.ready);
+      expect(controller.state.apkPath, isNotNull);
+      expect(controller.state.message, contains('instalar apps desconocidas'));
     });
   });
 
